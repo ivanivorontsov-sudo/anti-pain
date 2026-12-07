@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.2.0 • встроенная виртуализация, лицензии и благодарности</string>
+    <string name="settings_about_desc">v1.3.0 • поиск, подключение Google-сервисов и минимальные разрешения</string>
     <string name="settings_dark_only">Клонатор использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.1.0</string>
+    <string name="version_label">v1.3.0</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
@@ -263,6 +263,13 @@
     <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Для работы с общей памятью некоторым приложениям понадобится доступ ко всем файлам. Защиту Play Integrity Anti-Pain не обходит.</string>
     <string name="container_empty">Пока нет пространств. Создай первое, затем добавь приложения.</string>
     <string name="container_add_apps">Добавить приложения</string>
+    <string name="container_search_apps">Поиск по названию или package ID…</string>
+    <string name="container_google_services">Подключить сервисы Google</string>
+    <string name="container_google_services_missing">Сервисы Google не найдены на телефоне</string>
+    <string name="container_google_services_title">Сервисы Google</string>
+    <string name="container_google_services_missing_body">На устройстве не найдены Google Play services. Контейнер может подключить только подлинные компоненты Google, уже установленные на этом телефоне. Не устанавливай случайные APK из неизвестных источников.</string>
+    <string name="container_google_services_confirm">В активное пространство будут добавлены уже установленные на телефоне компоненты Google:\\n\\n%1$s\\n\\nЭто не переносит аккаунты и не обходит проверки целостности. После добавления полностью закрой и снова открой приложение. Совместимость не гарантируется.</string>
+    <string name="container_google_services_add">Добавить компоненты</string>
     <string name="container_delete_space">Удалить пространство</string>
     <string name="container_no_apps">В этом профиле пока нет приложений.</string>
     <string name="container_choose_apps">Выбери приложения для пространства</string>
