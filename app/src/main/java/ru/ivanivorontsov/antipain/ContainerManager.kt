@@ -27,6 +27,7 @@ internal data class NativeCloneSpace(
     val number: Int,
     val name: String,
     val packages: List<String>,
+    val serialNumber: Long = -1L,
 ) {
     val user: UserHandle
         get() = UserHandle.getUserHandleForUid(userId * ANDROID_PER_USER_RANGE)
@@ -60,12 +61,19 @@ internal object ContainerManager {
     }
 
     fun all(context: Context): List<NativeCloneSpace> {
+        val manager = context.getSystemService(UserManager::class.java)
         val saved = load(context)
-        val validIds = runCatching {
-            context.getSystemService(UserManager::class.java).userProfiles.map { it.identifier }.toSet()
-        }.getOrNull() ?: return saved
-        val valid = saved.filter { it.userId in validIds && it.userId != Process.myUid() / ANDROID_PER_USER_RANGE }
-        if (valid.size != saved.size) save(context, valid)
+        val valid = saved.mapNotNull { space ->
+            val currentSerial = runCatching {
+                manager.getSerialNumberForUser(space.user)
+            }.getOrDefault(-1L)
+            when {
+                currentSerial < 0L -> null
+                space.serialNumber >= 0L && space.serialNumber != currentSerial -> null
+                else -> space.copy(serialNumber = currentSerial)
+            }
+        }
+        if (valid != saved) save(context, valid)
         return valid
     }
 
@@ -106,7 +114,13 @@ internal object ContainerManager {
             val result = shell(context).createProfile(Process.myUid() / ANDROID_PER_USER_RANGE, number)
             val id = result.removePrefix("Success:").trim().toIntOrNull()
                 ?: throw IllegalStateException(result.removePrefix("Failure:").ifBlank { "Android не создал профиль." })
-            NativeCloneSpace(id, number, name, emptyList()).also { remember(context, it) }
+            val userHandle = UserHandle.getUserHandleForUid(id * ANDROID_PER_USER_RANGE)
+            val serial = context.getSystemService(UserManager::class.java).getSerialNumberForUser(userHandle)
+            if (serial < 0L) {
+                shell(context).removeProfile(id)
+                throw IllegalStateException("Android создал профиль, но не вернул его serial number.")
+            }
+            NativeCloneSpace(id, number, name, emptyList(), serial).also { remember(context, it) }
         }
 
     suspend fun add(context: Context, space: NativeCloneSpace, packageName: String) =
@@ -166,6 +180,7 @@ internal object ContainerManager {
                     number = item.getInt("number"),
                     name = item.optString("name", "Профиль " + item.getInt("number")),
                     packages = (0 until packages.length()).map { packages.getString(it) },
+                    serialNumber = item.optLong("serial", -1L),
                 )
             }
         }.getOrDefault(emptyList())
@@ -179,7 +194,8 @@ internal object ContainerManager {
                         .put("id", space.userId)
                         .put("number", space.number)
                         .put("name", space.name)
-                        .put("packages", JSONArray(space.packages)),
+                        .put("packages", JSONArray(space.packages))
+                        .put("serial", space.serialNumber),
                 )
             }
         }
