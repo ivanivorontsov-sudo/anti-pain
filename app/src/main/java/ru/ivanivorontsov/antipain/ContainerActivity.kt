@@ -179,14 +179,20 @@ class ContainerActivity : AppCompatActivity() {
                     }
                     if (ids.isEmpty()) ids = listOf(0)
                     val selected = if (activeProfile in ids) activeProfile else ids.first()
+                    val originalApps = AppRepository(this@ContainerActivity)
+                        .listInstalledApps()
+                        .associateBy { it.packageName }
                     val installed = core.getInstalledApplications(0, selected).orEmpty()
                     val apps = installed.map { info ->
-                        val label = runCatching {
+                        val original = originalApps[info.packageName]
+                        val label = original?.label ?: runCatching {
                             info.loadLabel(packageManager).toString()
                         }.getOrDefault(info.packageName)
-                        val icon = runCatching {
-                            info.loadIcon(packageManager)
-                        }.getOrNull()
+                        val icon = AppIcons.load(
+                            this@ContainerActivity,
+                            info.packageName,
+                            dp(48),
+                        ) ?: runCatching { info.loadIcon(packageManager) }.getOrNull()
                         VirtualApp(info.packageName, label, icon)
                     }.sortedBy { it.label.lowercase() }
                     ScreenState(ids, selected, apps)
