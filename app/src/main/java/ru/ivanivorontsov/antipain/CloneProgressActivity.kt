@@ -387,12 +387,14 @@ class CloneProgressActivity : AppCompatActivity() {
             }
 
             view.installButton.setOnClickListener { installSingleClone(first) }
+            view.pinShortcutButton.setOnClickListener { pinCloneShortcut(first) }
             view.shareButton.setOnClickListener { shareClone(first) }
             view.viewFileButton.setOnClickListener { viewCloneFile(first) }
         } else {
             view.resultHeadline.text = getString(R.string.success_batch_headline, clonedList.size)
             view.resultSubtitle.setText(R.string.success_batch_subtitle)
             view.singleSummaryCard.visibility = View.GONE
+            view.pinShortcutButton.visibility = View.GONE
             view.batchListCard.visibility = View.VISIBLE
             view.secondaryActionsRow.visibility = View.GONE
 
@@ -485,9 +487,24 @@ class CloneProgressActivity : AppCompatActivity() {
             }
             batchActionButtons[item.newPackage] = actionBtn
 
+            val pinBtn = TextView(this).apply {
+                setTextAppearance(R.style.Text_AntiPainClone_Caption)
+                gravity = Gravity.CENTER
+                setPadding(dp(9), 0, dp(9), 0)
+                setBackgroundResource(R.drawable.bg_chip_inactive_touch)
+                setTextColor(ContextCompat.getColor(this@CloneProgressActivity, R.color.text_secondary))
+                text = getString(R.string.batch_pin_shortcut)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(44),
+                ).apply { marginStart = dp(6) }
+                setOnClickListener { pinCloneShortcut(item) }
+            }
+
             row.addView(iconView)
             row.addView(textCol)
             row.addView(actionBtn)
+            row.addView(pinBtn)
             view.batchResultList.addView(row)
         }
         view.installButton.text = getString(R.string.install_next_batch, 1, clonedList.size)
@@ -615,6 +632,15 @@ class CloneProgressActivity : AppCompatActivity() {
             return
         }
         apkInstaller.install(item.newPackage, file, item.newLabel)
+    }
+
+    private fun pinCloneShortcut(item: CloneResult) {
+        when (PinShortcutHelper.request(this, item.newPackage, item.newLabel)) {
+            PinShortcutHelper.Result.REQUESTED -> toast(getString(R.string.shortcut_request_sent))
+            PinShortcutHelper.Result.NOT_INSTALLED -> toast(getString(R.string.shortcut_not_installed))
+            PinShortcutHelper.Result.NOT_SUPPORTED -> toast(getString(R.string.shortcut_unsupported))
+            PinShortcutHelper.Result.FAILED -> toast(getString(R.string.shortcut_failed))
+        }
     }
 
     private fun shareClone(item: CloneResult) {
