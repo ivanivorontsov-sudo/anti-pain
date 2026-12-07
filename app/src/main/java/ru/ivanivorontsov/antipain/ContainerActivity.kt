@@ -49,7 +49,7 @@ class ContainerActivity : AppCompatActivity() {
             val password = pendingBackupPassword
             pendingBackupPassword = null
             if (uri == null) {
-                password?.fill('\\u0000')
+                password?.fill('\u0000')
             } else if (password != null) {
                 exportProfileBackup(uri, password)
             }
@@ -470,7 +470,7 @@ class ContainerActivity : AppCompatActivity() {
                     }
                 }.exceptionOrNull()
             }
-            password.fill('\\u0000')
+            password.fill('\u0000')
             if (isFinishing || isDestroyed) return@launch
             if (error == null) {
                 toast(getString(R.string.container_backup_export_success))
@@ -511,7 +511,7 @@ class ContainerActivity : AppCompatActivity() {
                     }
                 }
             }
-            password.fill('\\u0000')
+            password.fill('\u0000')
             if (isFinishing || isDestroyed) return@launch
 
             result.onSuccess { (profiles, available, _) -> showRestorePreview(profiles, available) }
@@ -534,7 +534,7 @@ class ContainerActivity : AppCompatActivity() {
         val total = profiles.sumOf { it.packages.size }
         val available = profiles.sumOf { profile -> profile.packages.count { it in availablePackages } }
         val missing = total - available
-        val details = profiles.joinToString(separator = "\\n") { profile ->
+        val details = profiles.joinToString(separator = "\n") { profile ->
             "• ${profile.name}: ${profile.packages.size}"
         }
         val message = getString(
@@ -543,7 +543,7 @@ class ContainerActivity : AppCompatActivity() {
             total,
             available,
             missing,
-        ) + "\\n\\n" + details
+        ) + "\n\n" + details
 
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.container_backup_preview_title)
@@ -572,9 +572,9 @@ class ContainerActivity : AppCompatActivity() {
             var failedProfiles = 0
 
             for (profile in profiles) {
-                val space = runCatching {
+                val space = try {
                     ContainerManager.create(this@ContainerActivity, profile.name)
-                }.getOrElse {
+                } catch (_: Exception) {
                     failedProfiles++
                     failed += profile.packages.size
                     continue
