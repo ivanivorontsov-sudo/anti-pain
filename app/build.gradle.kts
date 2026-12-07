@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionCode = 4
-val appVersionName = "1.3.0"
+val appVersionCode = 5
+val appVersionName = "1.4.0"
 
 base {
     archivesName.set("AntiPainClone-$appVersionName")
@@ -28,7 +28,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ru.ivanivorontsov.antipain.realme15.v13"
+        applicationId = "ru.ivanivorontsov.antipain.realme15.v14"
         minSdk = 26
         targetSdk = 28
         versionCode = appVersionCode
