@@ -30,6 +30,9 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply reviewed virtual-engine compatibility fixes
+        run: python3 .github/scripts/patch_blackbox_engine.py
+
       - name: Minimize inherited virtual-engine permissions
         run: python3 .github/scripts/sanitize_blackbox_manifest.py
 
