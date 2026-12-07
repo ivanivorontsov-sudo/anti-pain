@@ -268,7 +268,7 @@
     <string name="container_google_services_missing">Сервисы Google не найдены на телефоне</string>
     <string name="container_google_services_title">Сервисы Google</string>
     <string name="container_google_services_missing_body">На устройстве не найдены Google Play services. Контейнер может подключить только подлинные компоненты Google, уже установленные на этом телефоне. Не устанавливай случайные APK из неизвестных источников.</string>
-    <string name="container_google_services_confirm">В активное пространство будут добавлены уже установленные на телефоне компоненты Google:\\n\\n%1$s\\n\\nЭто не переносит аккаунты и не обходит проверки целостности. После добавления полностью закрой и снова открой приложение. Совместимость не гарантируется.</string>
+    <string name="container_google_services_confirm">В активное пространство будут добавлены уже установленные на телефоне компоненты Google:\n\n%1$s\n\nЭто не переносит аккаунты и не обходит проверки целостности. После добавления полностью закрой и снова открой приложение. Совместимость не гарантируется.</string>
     <string name="container_google_services_add">Добавить компоненты</string>
     <string name="container_delete_space">Удалить пространство</string>
     <string name="container_no_apps">В этом профиле пока нет приложений.</string>
