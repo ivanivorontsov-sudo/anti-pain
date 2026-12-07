@@ -59,6 +59,9 @@ class MainActivity : AppCompatActivity() {
         binding.pickerButton.setOnClickListener {
             startActivity(Intent(this, AppPickerActivity::class.java))
         }
+        binding.containerButton.setOnClickListener {
+            startActivity(Intent(this, ContainerActivity::class.java))
+        }
 
         binding.bottomNav.select(BottomNavView.Tab.APPS)
         renderChips()
