@@ -41,6 +41,8 @@ class ContainerActivity : AppCompatActivity() {
     private var activeProfile = 0
     private var profileIds: List<Int> = listOf(0)
     private var refreshing = false
+    private var pendingPackage: String? = null
+    private var pendingImportHandled = false
 
     private data class VirtualApp(
         val packageName: String,
@@ -50,6 +52,7 @@ class ContainerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingPackage = intent.getStringExtra(EXTRA_ADD_PACKAGE)
         buildScreen()
         refreshScreen()
     }
@@ -194,6 +197,7 @@ class ContainerActivity : AppCompatActivity() {
                 newSpaceButton.isEnabled = true
                 renderProfiles()
                 renderApps(state.apps)
+                importPendingPackageIfNeeded()
             }.onFailure { error ->
                 statusText.text = getString(
                     R.string.container_status_failed,
@@ -306,6 +310,36 @@ class ContainerActivity : AppCompatActivity() {
                 }
             }
             show()
+        }
+    }
+
+    private fun importPendingPackageIfNeeded() {
+        val requestedPackage = pendingPackage ?: return
+        if (pendingImportHandled) return
+        pendingImportHandled = true
+        lifecycleScope.launch {
+            val installed = runCatching {
+                withContext(Dispatchers.IO) {
+                    AppRepository(this@ContainerActivity).findInstalledApp(requestedPackage)
+                }
+            }.getOrNull()
+            if (installed == null) {
+                toast(getString(R.string.error_app_not_found))
+                pendingPackage = null
+                return@launch
+            }
+            if (runCatching {
+                    withContext(Dispatchers.IO) {
+                        BlackBoxCore.get().isInstalled(requestedPackage, activeProfile)
+                    }
+                }.getOrDefault(false)
+            ) {
+                toast(getString(R.string.container_already_added))
+                pendingPackage = null
+                return@launch
+            }
+            installApps(listOf(installed))
+            pendingPackage = null
         }
     }
 
@@ -526,6 +560,7 @@ class ContainerActivity : AppCompatActivity() {
 
     companion object {
         const val ACTION_LAUNCH_CONTAINER_APP = "ru.ivanivorontsov.antipain.action.LAUNCH_VIRTUAL_APP"
+        const val EXTRA_ADD_PACKAGE = "container_add_package"
         private const val MENU_PIN = 1
         private const val MENU_REMOVE = 2
     }
