@@ -37,7 +37,7 @@ def main() -> int:
     root = tree.getroot()
 
     removed = []
-    kept = []
+    kept = set()
     for node in list(root):
         local_name = node.tag.rsplit("}", 1)[-1]
         if local_name not in {
@@ -47,8 +47,8 @@ def main() -> int:
         }:
             continue
         permission = node.attrib.get(ANDROID_NAME, "")
-        if permission in KEEP:
-            kept.append(permission)
+        if permission in KEEP and permission not in kept:
+            kept.add(permission)
         else:
             removed.append(permission)
             root.remove(node)
@@ -57,7 +57,7 @@ def main() -> int:
     print(
         f"Sanitized {MANIFEST}: kept {len(kept)} permission entries, "
         f"removed {len(removed)}; remaining unique permissions: "
-        f"{len(set(kept))}."
+        f"{len(kept)}."
     )
     if any(p not in KEEP for p in kept):
         print("Unexpected permission survived filtering.", file=sys.stderr)
