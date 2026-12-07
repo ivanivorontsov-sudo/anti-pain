@@ -442,13 +442,17 @@ def patch_broadcast_user_routing() -> None:
     path = BASE / "fake/service/IActivityManagerProxy.java"
     content = read(path)
 
-    anchor = """                args[intentIndex] = proxyIntent;
-            }
-"""
-    replacement = """                args[intentIndex] = proxyIntent;
-            }
+    class_marker = "    public static class BroadcastIntent extends MethodHook {"
+    loop_marker = "            for (int i = 0; i < args.length; i++) {"
+    class_start = content.find(class_marker)
+    loop_start = content.find(loop_marker, class_start)
+    next_method = content.find("\n    @ProxyMethod(", loop_start)
+    if class_start < 0 or loop_start < 0 or next_method < 0:
+        raise RuntimeError("Could not locate the BroadcastIntent user-routing point")
+    if content[class_start:next_method].count(loop_marker) != 1:
+        raise RuntimeError("BroadcastIntent loop marker is not unique")
 
-            // Virtual broadcasts were already routed to the requested BlackBox
+    host_user_routing = """            // Virtual broadcasts were already routed to the requested BlackBox
             // profile above. The host Binder call must use the real Android
             // host user; forwarding USER_ALL (-1) from an app UID causes
             // INTERACT_ACROSS_USERS SecurityException on Android 16.
@@ -456,11 +460,11 @@ def patch_broadcast_user_routing() -> None:
             if (userIndex >= 0 && args[userIndex] instanceof Integer) {
                 args[userIndex] = BlackBoxCore.getHostUserId();
             }
+
 """
-    content = replace_once(
-        content, anchor, replacement,
-        "Map virtual broadcast user IDs to the Android host user",
-    )
+    content = content[:loop_start] + host_user_routing + content[loop_start:]
+    if "args[userIndex] = BlackBoxCore.getHostUserId();" not in content[class_start:next_method + len(host_user_routing)]:
+        raise RuntimeError("Host-user broadcast mapping was not inserted")
     write(path, content)
 
 
