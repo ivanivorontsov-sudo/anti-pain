@@ -142,6 +142,21 @@
             </LinearLayout>
         </HorizontalScrollView>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/containerButton"
+            style="@style/Widget.AntiPainClone.Button.Outline"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:drawableStart="@drawable/ic_home"
+            android:drawablePadding="8dp"
+            android:drawableTint="@color/accent_white"
+            android:text="@string/container_button"
+            android:textSize="12sp" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
