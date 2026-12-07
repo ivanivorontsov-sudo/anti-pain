@@ -95,6 +95,13 @@ android {
         }
     }
 
+    // BlackBox relies on legacy hidden Android APIs and documents targetSdk 28
+    // as an engine requirement. This build is distributed by sideload only,
+    // not through Google Play. Keep all other lint checks enabled.
+    lint {
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     // ARSCLib / apksig pull in large Java libraries. Keep the packaging simple.
     packaging {
         resources {
