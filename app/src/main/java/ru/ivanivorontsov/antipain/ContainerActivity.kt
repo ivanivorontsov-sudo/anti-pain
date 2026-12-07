@@ -32,7 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
-import java.io.File
 
 /**
  * Apps run inside the embedded BlackBox virtual Android runtime.
@@ -47,7 +46,8 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var newSpaceButton: MaterialButton
     private lateinit var googleServicesButton: MaterialButton
 
-    private var googleServicesToAdd: List<InstalledApp> = emptyList()
+    private var googleServicesSupportedOnDevice = false
+    private var googleServicesInstalledInProfile = false
     private var activeProfile = 0
     private var profileIds: List<Int> = listOf(0)
     private var refreshing = false
@@ -189,11 +189,8 @@ class ContainerActivity : AppCompatActivity() {
                     val originalApps = hostApps.associateBy { it.packageName }
                     val installed = core.getInstalledApplications(0, selected).orEmpty()
                     val virtualPackages = installed.map { it.packageName }.toSet()
-                    val googleServices = GOOGLE_SERVICE_PACKAGES
-                        .mapNotNull { originalApps[it] }
-                        .filter { it.packageName !in virtualPackages }
-                    val hasGoogleServicesOnDevice =
-                        originalApps.containsKey(GOOGLE_PLAY_SERVICES_PACKAGE)
+                    val googleServicesSupported = core.isSupportGms()
+                    val googleServicesInstalled = core.isInstallGms(selected)
                     val apps = installed.map { info ->
                         val original = originalApps[info.packageName]
                         val label = original?.label ?: runCatching {
@@ -210,8 +207,8 @@ class ContainerActivity : AppCompatActivity() {
                         profileIds = ids,
                         selectedProfile = selected,
                         apps = apps,
-                        googleServices = googleServices,
-                        hasGoogleServicesOnDevice = hasGoogleServicesOnDevice,
+                        googleServicesSupported = googleServicesSupported,
+                        googleServicesInstalled = googleServicesInstalled,
                     )
                 }
             }
@@ -227,19 +224,15 @@ class ContainerActivity : AppCompatActivity() {
                 statusText.text = getString(R.string.container_status_ready)
                 addAppsButton.isEnabled = true
                 newSpaceButton.isEnabled = true
-                googleServicesToAdd = state.googleServices
-                googleServicesButton.visibility =
-                    if (state.googleServices.isNotEmpty() || !state.hasGoogleServicesOnDevice) {
-                        View.VISIBLE
-                    } else {
-                        View.GONE
-                    }
-                googleServicesButton.isEnabled = state.googleServices.isNotEmpty()
+                googleServicesSupportedOnDevice = state.googleServicesSupported
+                googleServicesInstalledInProfile = state.googleServicesInstalled
+                googleServicesButton.visibility = View.VISIBLE
+                googleServicesButton.isEnabled = state.googleServicesSupported
                 googleServicesButton.text = getString(
-                    if (state.hasGoogleServicesOnDevice) {
-                        R.string.container_google_services
-                    } else {
-                        R.string.container_google_services_missing
+                    when {
+                        !state.googleServicesSupported -> R.string.container_google_services_missing
+                        state.googleServicesInstalled -> R.string.container_google_services_repair
+                        else -> R.string.container_google_services
                     },
                 )
                 renderProfiles()
@@ -254,7 +247,9 @@ class ContainerActivity : AppCompatActivity() {
                 appsHost.removeAllViews()
                 addAppsButton.isEnabled = false
                 newSpaceButton.isEnabled = false
-                googleServicesButton.visibility = View.GONE
+                googleServicesButton.visibility = View.VISIBLE
+                googleServicesButton.isEnabled = false
+                googleServicesButton.setText(R.string.container_google_services_missing)
             }
             refreshing = false
         }
@@ -264,8 +259,8 @@ class ContainerActivity : AppCompatActivity() {
         val profileIds: List<Int>,
         val selectedProfile: Int,
         val apps: List<VirtualApp>,
-        val googleServices: List<InstalledApp>,
-        val hasGoogleServicesOnDevice: Boolean,
+        val googleServicesSupported: Boolean,
+        val googleServicesInstalled: Boolean,
     )
 
     private fun renderProfiles() {
@@ -523,8 +518,7 @@ class ContainerActivity : AppCompatActivity() {
     }
 
     private fun connectGoogleServices() {
-        val available = googleServicesToAdd
-        if (available.isEmpty()) {
+        if (!googleServicesSupportedOnDevice) {
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.container_google_services_title)
                 .setMessage(R.string.container_google_services_missing_body)
@@ -533,13 +527,53 @@ class ContainerActivity : AppCompatActivity() {
             return
         }
 
-        val names = available.joinToString("\\n") { "${it.label} (${it.packageName})" }
+        val targetProfile = activeProfile
+        val repairExisting = googleServicesInstalledInProfile
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.container_google_services_title)
-            .setMessage(getString(R.string.container_google_services_confirm, names))
+            .setMessage(
+                if (repairExisting) {
+                    R.string.container_google_services_repair_confirm
+                } else {
+                    R.string.container_google_services_confirm
+                },
+            )
             .setNegativeButton(R.string.action_cancel, null)
-            .setPositiveButton(R.string.container_google_services_add) { _, _ ->
-                installApps(available)
+            .setPositiveButton(
+                if (repairExisting) {
+                    R.string.container_google_services_repair
+                } else {
+                    R.string.container_google_services_add
+                },
+            ) { _, _ ->
+                lifecycleScope.launch {
+                    googleServicesButton.isEnabled = false
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val core = BlackBoxCore.get()
+                            if (repairExisting) {
+                                check(core.uninstallGms(targetProfile)) {
+                                    getString(R.string.container_google_services_remove_failed)
+                                }
+                            }
+                            val install = core.installGms(targetProfile)
+                            check(install.success) {
+                                install.msg?.takeIf { it.isNotBlank() }
+                                    ?: getString(R.string.container_google_services_install_failed)
+                            }
+                            check(core.isInstallGms(targetProfile)) {
+                                getString(R.string.container_google_services_install_failed)
+                            }
+                        }
+                    }
+                    result.onSuccess {
+                        toast(getString(R.string.container_google_services_done))
+                        refreshScreen()
+                    }.onFailure {
+                        showError(it.message ?: getString(R.string.container_google_services_install_failed))
+                        refreshScreen()
+                    }
+                }
             }
             .show()
     }
@@ -763,11 +797,5 @@ class ContainerActivity : AppCompatActivity() {
         const val EXTRA_ADD_PACKAGE = "container_add_package"
         private const val MENU_PIN = 1
         private const val MENU_REMOVE = 2
-        private const val GOOGLE_PLAY_SERVICES_PACKAGE = "com.google.android.gms"
-        private val GOOGLE_SERVICE_PACKAGES = listOf(
-            GOOGLE_PLAY_SERVICES_PACKAGE,
-            "com.google.android.gsf",
-            "com.android.vending",
-        )
     }
 }
