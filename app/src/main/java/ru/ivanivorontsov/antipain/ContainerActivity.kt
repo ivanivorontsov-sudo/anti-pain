@@ -188,7 +188,6 @@ class ContainerActivity : AppCompatActivity() {
                     val hostApps = AppRepository(this@ContainerActivity).listInstalledApps()
                     val originalApps = hostApps.associateBy { it.packageName }
                     val installed = core.getInstalledApplications(0, selected).orEmpty()
-                    val virtualPackages = installed.map { it.packageName }.toSet()
                     val googleServicesSupported = core.isSupportGms()
                     val googleServicesInstalled = core.isInstallGms(selected)
                     val apps = installed.map { info ->
