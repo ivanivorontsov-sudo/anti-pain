@@ -20,6 +20,8 @@ import org.json.JSONObject
 import rikka.shizuku.Shizuku
 import kotlin.coroutines.resume
 
+private const val ANDROID_PER_USER_RANGE = 100_000
+
 internal data class NativeCloneSpace(
     val userId: Int,
     val number: Int,
@@ -27,7 +29,7 @@ internal data class NativeCloneSpace(
     val packages: List<String>,
 ) {
     val user: UserHandle
-        get() = UserHandle.getUserHandleForUid(userId * PER_USER_RANGE)
+        get() = UserHandle.getUserHandleForUid(userId * ANDROID_PER_USER_RANGE)
 }
 
 internal data class NativeCloneApp(
@@ -40,7 +42,6 @@ internal data class NativeCloneApp(
 internal object ContainerManager {
     private const val PREFS = "native_clone_spaces"
     private const val KEY_SPACES = "list"
-    private const val PER_USER_RANGE = 100_000
     const val PERMISSION_REQUEST_CODE = 7216
 
     @Volatile private var shellService: IContainerShell? = null
@@ -63,7 +64,7 @@ internal object ContainerManager {
         val validIds = runCatching {
             context.getSystemService(UserManager::class.java).userProfiles.map { it.identifier }.toSet()
         }.getOrNull() ?: return saved
-        val valid = saved.filter { it.userId in validIds && it.userId != Process.myUid() / PER_USER_RANGE }
+        val valid = saved.filter { it.userId in validIds && it.userId != Process.myUid() / ANDROID_PER_USER_RANGE }
         if (valid.size != saved.size) save(context, valid)
         return valid
     }
