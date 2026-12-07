@@ -46,6 +46,7 @@ class HistoryActivity : AppCompatActivity() {
             entries = emptyList(),
             onInstall = ::install,
             onShare = ::share,
+            onPin = ::pinShortcut,
             onDelete = ::delete,
         )
         binding.historyList.setHasFixedSize(true)
@@ -143,6 +144,15 @@ class HistoryActivity : AppCompatActivity() {
             return
         }
         apkInstaller.install(entry.record.newPackage, file, entry.record.newLabel)
+    }
+
+    private fun pinShortcut(entry: HistoryEntry) {
+        when (PinShortcutHelper.request(this, entry.record.newPackage, entry.record.newLabel)) {
+            PinShortcutHelper.Result.REQUESTED -> toast(getString(R.string.shortcut_request_sent))
+            PinShortcutHelper.Result.NOT_INSTALLED -> toast(getString(R.string.shortcut_not_installed))
+            PinShortcutHelper.Result.NOT_SUPPORTED -> toast(getString(R.string.shortcut_unsupported))
+            PinShortcutHelper.Result.FAILED -> toast(getString(R.string.shortcut_failed))
+        }
     }
 
     private fun share(entry: HistoryEntry) {
