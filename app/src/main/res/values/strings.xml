@@ -238,7 +238,9 @@
     <string name="container_button">Виртуальные копии · без ADB</string>
     <string name="container_title">Виртуальные приложения</string>
     <string name="container_intro">Добавляй приложения в изолированные пространства прямо внутри Anti-Pain. Не нужны Shizuku, root, ADB или беспроводная отладка.</string>
-    <string name="container_status_loading">Запускаем виртуальную среду…</string>\n    <string name="container_status_failed">Ошибка виртуальной среды: %1$s</string>\n    <string name="container_engine_error">Виртуальная среда не инициализирована: %1$s</string>\n    <string name="container_spaces_heading">Пространства</string>\n    <string name="container_main_space">Основное</string>\n    <string name="container_space_number">Пространство %1$d</string>\n    <string name="container_more">⋮</string>\n    <string name="container_shortcut_requested">Запрошено закрепление ярлыка на главном экране.</string>\n    <string name="container_already_added">Приложение уже находится в этом пространстве.</string>\n    <string name="container_install_failed">Не удалось установить «%1$s» в контейнер.</string>\n    <string name="container_remove_failed">Не удалось удалить копию приложения.</string>\n    <string name="container_space_create_failed">Не удалось создать виртуальное пространство.</string>\n    <string name="container_status_stopped">Встроенная виртуальная среда ещё не запущена.</string>
+    <string name="container_status_loading">Запускаем виртуальную среду…</string>\n    <string name="container_status_failed">Ошибка виртуальной среды: %1$s</string>\n    <string name="container_engine_error">Виртуальная среда не инициализирована: %1$s</string>\n    <string name="container_storage_access">Разрешить доступ к общим файлам (по необходимости)</string>
+    <string name="container_storage_access_open_failed">Не удалось открыть настройки доступа к файлам.</string>
+    <string name="container_spaces_heading">Пространства</string>\n    <string name="container_main_space">Основное</string>\n    <string name="container_space_number">Пространство %1$d</string>\n    <string name="container_more">⋮</string>\n    <string name="container_shortcut_requested">Запрошено закрепление ярлыка на главном экране.</string>\n    <string name="container_already_added">Приложение уже находится в этом пространстве.</string>\n    <string name="container_install_failed">Не удалось установить «%1$s» в контейнер.</string>\n    <string name="container_remove_failed">Не удалось удалить копию приложения.</string>\n    <string name="container_space_create_failed">Не удалось создать виртуальное пространство.</string>\n    <string name="container_status_stopped">Встроенная виртуальная среда ещё не запущена.</string>
     <string name="container_status_permission">Запускается встроенная виртуальная среда…</string>
     <string name="container_status_ready">Виртуальная среда готова. Выбирай приложение и добавляй его в это пространство.</string>
     <string name="container_open_shizuku">Открыть или установить Shizuku</string>
@@ -246,7 +248,7 @@
     <string name="container_grant_permission">Разрешить доступ Shizuku</string>
     <string name="container_create_space">Создать пространство</string>
     <string name="container_add_selected">Добавить приложение, вызвавшее ошибку</string>
-    <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Защиту Play Integrity и проверки приложений Anti-Pain не обходит.</string>
+    <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Для работы с общей памятью некоторым приложениям понадобится доступ ко всем файлам. Защиту Play Integrity Anti-Pain не обходит.</string>
     <string name="container_empty">Пока нет пространств. Создай первое, затем добавь приложения.</string>
     <string name="container_add_apps">Добавить приложения</string>
     <string name="container_delete_space">Удалить профиль</string>
@@ -268,9 +270,9 @@
     <string name="container_remove_app_title">Убрать приложение из профиля?</string>
     <string name="container_remove_app_body">Будет удалена только копия «%1$s» из этого профиля. Оригинал останется без изменений.</string>
     <string name="container_app_removed">Приложение удалено из профиля.</string>
-    <string name="container_delete_space_title">Удалить профиль Android?</string>
+    <string name="container_delete_space_title">Удалить пространство?</string>
     <string name="container_delete_space_body">«%1$s» и данные копий внутри будут удалены. Оригинальные приложения на телефоне останутся.</string>
-    <string name="container_space_deleted">Профиль удалён.</string>
+    <string name="container_space_deleted">Пространство удалено.</string>
     <string name="container_shortcuts_unsupported">Лаунчер не поддерживает закрепление ярлыков.</string>
     <string name="container_shortcut_request_failed">Не получилось запросить ярлык. Проверь поддержку ярлыков лаунчером.</string>
     <string name="container_open_shizuku_failed">Не удалось открыть Shizuku.</string>
