@@ -293,7 +293,7 @@ class ContainerActivity : AppCompatActivity() {
                 return@launch
             }
             val selected = BooleanArray(available.size)
-            val labels = available.map { it.label + "\\n" + it.packageName }.toTypedArray()
+            val labels = available.map { it.label + "\n" + it.packageName }.toTypedArray()
             MaterialAlertDialogBuilder(this@ContainerActivity)
                 .setTitle(R.string.container_choose_apps)
                 .setMultiChoiceItems(labels, selected) { _, which, checked -> selected[which] = checked }
