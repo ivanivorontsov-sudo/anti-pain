@@ -68,7 +68,11 @@ internal object ContainerManager {
                 manager.getSerialNumberForUser(space.user)
             }.getOrDefault(-1L)
             when {
-                currentSerial < 0L -> null
+                // A transient permission/API failure is not proof that the profile
+                // was deleted. Keep the record so a temporary lookup failure cannot
+                // erase the user's saved spaces.
+                currentSerial < 0L -> space
+                // A known, changed serial means Android reused this user ID.
                 space.serialNumber >= 0L && space.serialNumber != currentSerial -> null
                 else -> space.copy(serialNumber = currentSerial)
             }
