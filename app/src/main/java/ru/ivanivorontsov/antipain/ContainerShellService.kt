@@ -103,7 +103,10 @@ class ContainerShellService() : IContainerShell.Stub() {
             }
             reader.join(2_000)
             val text = output.toString().trim()
-            if (process.exitValue() == 0 && !text.startsWith("Error:", ignoreCase = true)) {
+            if (process.exitValue() == 0 && !text.startsWith("Error:", ignoreCase = true) &&
+                !text.startsWith("Failure:", ignoreCase = true) &&
+                !text.startsWith("Exception:", ignoreCase = true)
+            ) {
                 text
             } else {
                 "Failure: $text"
