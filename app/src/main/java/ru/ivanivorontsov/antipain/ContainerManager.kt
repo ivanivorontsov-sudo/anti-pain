@@ -103,7 +103,7 @@ internal object ContainerManager {
             requirePermission()
             val number = nextNumber(context)
             val name = requestedName.trim().take(30).ifBlank { "Профиль " + number }
-            val result = shell(context).createProfile(Process.myUid() / PER_USER_RANGE, number)
+            val result = shell(context).createProfile(Process.myUid() / ANDROID_PER_USER_RANGE, number)
             val id = result.removePrefix("Success:").trim().toIntOrNull()
                 ?: throw IllegalStateException(result.removePrefix("Failure:").ifBlank { "Android не создал профиль." })
             NativeCloneSpace(id, number, name, emptyList()).also { remember(context, it) }
