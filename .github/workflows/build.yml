@@ -26,6 +26,17 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Align the native sandbox path with the Anti-Pain package ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          native_file="vendor/MaxCloner/Bcore/src/main/cpp/Utils/AntiDetection.cpp"
+          grep -q '"/data/data/com.maxcloner.app",' "$native_file"
+          grep -q 'ru.ivanivorontsov.antipain.realme15.v12' app/build.gradle.kts
+          if ! grep -q '"/data/data/ru.ivanivorontsov.antipain.realme15.v12",' "$native_file"; then
+            sed -i '/"\/data\/data\/com.maxcloner.app",/a\    "/data/data/ru.ivanivorontsov.antipain.realme15.v12",' "$native_file"
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
