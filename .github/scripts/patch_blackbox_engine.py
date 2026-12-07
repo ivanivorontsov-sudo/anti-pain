@@ -443,14 +443,22 @@ def patch_broadcast_user_routing() -> None:
     content = read(path)
 
     class_marker = "    public static class BroadcastIntent extends MethodHook {"
+    hook_marker = "        protected Object hook(Object who, Method method, Object[] args) throws Throwable {"
+    helper_marker = "        int getIntentIndex(Object[] args) {"
     loop_marker = "            for (int i = 0; i < args.length; i++) {"
+
     class_start = content.find(class_marker)
-    loop_start = content.find(loop_marker, class_start)
-    next_method = content.find("\n    @ProxyMethod(", loop_start)
-    if class_start < 0 or loop_start < 0 or next_method < 0:
-        raise RuntimeError("Could not locate the BroadcastIntent user-routing point")
-    if content[class_start:next_method].count(loop_marker) != 1:
-        raise RuntimeError("BroadcastIntent loop marker is not unique")
+    hook_start = content.find(hook_marker, class_start)
+    helper_start = content.find(helper_marker, hook_start)
+    if class_start < 0 or hook_start < 0 or helper_start < 0:
+        raise RuntimeError("Could not locate the BroadcastIntent hook body")
+
+    hook_body = content[hook_start:helper_start]
+    if hook_body.count(loop_marker) != 1:
+        raise RuntimeError("BroadcastIntent hook loop marker is not unique")
+    loop_start = content.find(loop_marker, hook_start)
+    if loop_start < 0 or loop_start >= helper_start:
+        raise RuntimeError("Could not locate the BroadcastIntent hook loop")
 
     host_user_routing = """            // Virtual broadcasts were already routed to the requested BlackBox
             // profile above. The host Binder call must use the real Android
@@ -463,8 +471,6 @@ def patch_broadcast_user_routing() -> None:
 
 """
     content = content[:loop_start] + host_user_routing + content[loop_start:]
-    if "args[userIndex] = BlackBoxCore.getHostUserId();" not in content[class_start:next_method + len(host_user_routing)]:
-        raise RuntimeError("Host-user broadcast mapping was not inserted")
     write(path, content)
 
 
