@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Клонатор</string>
+    <string name="app_name">Anti-Pain Realme</string>
     <string name="app_name_initials">КЛ</string>
 
     <!-- Brand / navigation -->
@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.0.0 • версия, лицензия и благодарности</string>
+    <string name="settings_about_desc">v1.1.0 • контейнеры, лицензия и благодарности</string>
     <string name="settings_dark_only">Клонатор использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.0.0</string>
+    <string name="version_label">v1.1.0</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
@@ -234,4 +234,52 @@
     <string name="shortcut_not_installed">Сначала установи эту копию приложения.</string>
     <string name="shortcut_unsupported">Текущий лаунчер не поддерживает закрепление ярлыков.</string>
     <string name="shortcut_failed">Не удалось создать запрос на закрепление ярлыка.</string>
+
+    <string name="container_button">Контейнер · отдельные профили</string>
+    <string name="container_title">Контейнер приложений</string>
+    <string name="container_intro">Установи оригинальные приложения в отдельный профиль Android. Имя пакета и подпись APK не меняются.</string>
+    <string name="container_status_stopped">Нужен Shizuku. Установи его и включи беспроводную отладку в параметрах разработчика.</string>
+    <string name="container_status_permission">Shizuku запущен. Разреши Anti-Pain управлять своими профилями.</string>
+    <string name="container_status_ready">Shizuku подключён. Можно создавать отдельные профили и добавлять приложения.</string>
+    <string name="container_open_shizuku">Открыть или установить Shizuku</string>
+    <string name="container_wireless_debug">Открыть параметры разработчика</string>
+    <string name="container_grant_permission">Разрешить доступ Shizuku</string>
+    <string name="container_create_space">Создать пространство</string>
+    <string name="container_add_selected">Добавить приложение, вызвавшее ошибку</string>
+    <string name="container_native_hint">Приложения устанавливаются в профиль Android без перепаковки APK и смены подписи. Ярлыки открывают приложение напрямую в отдельном профиле. Для добавления и удаления приложений Shizuku должен быть запущен; после перезагрузки его обычно нужно запустить снова.</string>
+    <string name="container_empty">Пока нет пространств. Создай первое, затем добавь приложения.</string>
+    <string name="container_add_apps">Добавить приложения</string>
+    <string name="container_delete_space">Удалить профиль</string>
+    <string name="container_no_apps">В этом профиле пока нет приложений.</string>
+    <string name="container_choose_apps">Выбери приложения для пространства</string>
+    <string name="container_launch">Открыть</string>
+    <string name="container_pin">Ярлык</string>
+    <string name="container_remove">Убрать</string>
+    <string name="container_no_available_apps">Нет доступных приложений для добавления.</string>
+    <string name="container_added">%1$d приложений добавлено.</string>
+    <string name="container_added_partial">Добавлено: %1$d. Ошибка: %2$s</string>
+    <string name="container_space_name_hint">Название пространства</string>
+    <string name="container_space_default_name">Профиль %1$d</string>
+    <string name="container_create_space_title">Новое пространство</string>
+    <string name="container_create_space_body">Android создаст отдельный профиль пользователя. Поддержка зависит от прошивки Realme и доступных типов профиля.</string>
+    <string name="container_space_created">Создан профиль «%1$s».</string>
+    <string name="container_choose_space">В какой профиль добавить приложение?</string>
+    <string name="container_added_app">Приложение установлено в профиль.</string>
+    <string name="container_remove_app_title">Убрать приложение из профиля?</string>
+    <string name="container_remove_app_body">Будет удалена только копия «%1$s» из этого профиля. Оригинал останется без изменений.</string>
+    <string name="container_app_removed">Приложение удалено из профиля.</string>
+    <string name="container_delete_space_title">Удалить профиль Android?</string>
+    <string name="container_delete_space_body">«%1$s» и все данные приложений внутри будут удалены. Оригинальные приложения останутся.</string>
+    <string name="container_space_deleted">Профиль удалён.</string>
+    <string name="container_shortcuts_unsupported">Лаунчер не поддерживает закрепление ярлыков.</string>
+    <string name="container_shortcut_request_failed">Не получилось запросить ярлык. Проверь поддержку ярлыков лаунчером.</string>
+    <string name="container_open_shizuku_failed">Не удалось открыть Shizuku.</string>
+    <string name="container_profile_error_title">Профиль не создан</string>
+    <string name="container_profile_error_body">Android / realme UI отклонил операцию:\n\n%1$s\n\nВозможно, прошивка не разрешает дополнительные профили. Запасной вариант: Настройки → Приложения → Клонирование приложений.</string>
+    <string name="container_launch_failed">Не удалось запустить приложение в профиле.</string>
+    <string name="protected_app_title">Найдена защита Google Play</string>
+    <string name="protected_app_body">В APK найден компонент автоматической защиты (%1$s). Переподписанная копия может блокироваться проверкой установки. Клонатор не изменяет и не отключает защиту.
+
+Попробуй добавить исходное приложение в отдельный профиль Android: там оно устанавливается без изменения APK и сертификата.</string>
+    <string name="protected_app_open_container">Открыть контейнер</string>
 </resources>
