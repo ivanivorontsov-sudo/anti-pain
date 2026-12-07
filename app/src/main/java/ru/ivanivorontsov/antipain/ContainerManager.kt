@@ -213,7 +213,7 @@ internal object ContainerManager {
                 .daemon(false)
                 .processNameSuffix("anti-pain-container")
                 .debuggable(BuildConfig.DEBUG)
-                .version(1)
+                .version(BuildConfig.VERSION_CODE)
 
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
