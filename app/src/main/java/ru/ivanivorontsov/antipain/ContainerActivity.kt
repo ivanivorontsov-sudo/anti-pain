@@ -254,9 +254,7 @@ class ContainerActivity : AppCompatActivity() {
                 appsHost.removeAllViews()
                 addAppsButton.isEnabled = false
                 newSpaceButton.isEnabled = false
-                googleServicesButton.isEnabled = false
-                googleServicesButton.visibility = View.VISIBLE
-                googleServicesButton.setText(R.string.container_google_services_missing)
+                googleServicesButton.visibility = View.GONE
             }
             refreshing = false
         }
@@ -724,8 +722,6 @@ class ContainerActivity : AppCompatActivity() {
             textSize = 12f
             insetTop = 0
             insetBottom = 0
-            insetLeft = 0
-            insetRight = 0
             setPadding(dp(6), dp(4), dp(6), dp(4))
         }
 
@@ -742,8 +738,6 @@ class ContainerActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             insetTop = 0
             insetBottom = 0
-            insetLeft = 0
-            insetRight = 0
             setPadding(dp(4), 0, dp(4), 0)
             textSize = 11f
         }
