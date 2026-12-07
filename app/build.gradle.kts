@@ -28,7 +28,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ru.ivanivorontsov.antipain.realme15"
+        applicationId = "ru.ivanivorontsov.antipain.realme15.v12"
         minSdk = 26
         targetSdk = 28
         versionCode = appVersionCode
