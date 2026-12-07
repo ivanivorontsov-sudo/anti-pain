@@ -513,7 +513,7 @@ class ContainerActivity : AppCompatActivity() {
             }
             created.onSuccess { id ->
                 activeProfile = id
-                toast(getString(R.string.container_space_created, id + 1))
+                toast(getString(R.string.container_space_created, getString(R.string.container_space_number, id + 1)))
                 refreshScreen()
             }.onFailure {
                 showError(it.message ?: getString(R.string.container_space_create_failed))
