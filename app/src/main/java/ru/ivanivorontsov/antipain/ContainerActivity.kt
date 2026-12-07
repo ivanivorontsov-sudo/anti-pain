@@ -2,7 +2,11 @@ package ru.ivanivorontsov.antipain
 
 import android.content.Intent
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
@@ -37,6 +41,7 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var appsHost: LinearLayout
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
+    private lateinit var storageAccessButton: MaterialButton
 
     private var activeProfile = 0
     private var profileIds: List<Int> = listOf(0)
@@ -89,6 +94,10 @@ class ContainerActivity : AppCompatActivity() {
             setBackgroundResource(R.drawable.bg_card)
         }
         column.addView(statusText, matchWidth())
+
+        storageAccessButton = actionButton(R.string.container_storage_access)
+        storageAccessButton.setOnClickListener { openStorageAccessSettings() }
+        column.addView(storageAccessButton, matchWidth(top = 8))
 
         column.addView(TextView(this).apply {
             setTextAppearance(R.style.Text_AntiPainClone_SectionTitle)
@@ -195,6 +204,7 @@ class ContainerActivity : AppCompatActivity() {
                 statusText.text = getString(R.string.container_status_ready)
                 addAppsButton.isEnabled = true
                 newSpaceButton.isEnabled = true
+                updateStorageAccessButton()
                 renderProfiles()
                 renderApps(state.apps)
                 importPendingPackageIfNeeded()
@@ -207,6 +217,7 @@ class ContainerActivity : AppCompatActivity() {
                 appsHost.removeAllViews()
                 addAppsButton.isEnabled = false
                 newSpaceButton.isEnabled = false
+                storageAccessButton.visibility = View.GONE
             }
             refreshing = false
         }
@@ -242,8 +253,20 @@ class ContainerActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     dp(42),
-                ).apply { marginEnd = dp(8) },
+                ).apply { marginEnd = dp(4) },
             )
+            if (id != 0) {
+                profileBar.addView(smallAction(R.string.container_delete_space).apply {
+                    contentDescription = getString(
+                        R.string.container_delete_space_body,
+                        getString(R.string.container_space_number, id + 1),
+                    )
+                    setOnClickListener { confirmDeleteSpace(id) }
+                }, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(42),
+                ).apply { marginEnd = dp(8) })
+            }
         }
     }
 
@@ -425,6 +448,55 @@ class ContainerActivity : AppCompatActivity() {
             addAppsButton.isEnabled = true
             refreshScreen()
         }
+    }
+
+    private fun updateStorageAccessButton() {
+        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val granted = supported && Environment.isExternalStorageManager()
+        storageAccessButton.visibility = if (supported && !granted) View.VISIBLE else View.GONE
+        storageAccessButton.text = getString(R.string.container_storage_access)
+    }
+
+    private fun openStorageAccessSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+                    .setData(Uri.parse("package:$packageName")),
+            )
+        } catch (_: Exception) {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }.onFailure {
+                toast(getString(R.string.container_storage_access_open_failed))
+            }
+        }
+    }
+
+    private fun confirmDeleteSpace(profileId: Int) {
+        if (profileId == 0) return
+        val name = getString(R.string.container_space_number, profileId + 1)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_delete_space_title)
+            .setMessage(getString(R.string.container_delete_space_body, name))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.container_delete_space) { _, _ ->
+                lifecycleScope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            BlackBoxCore.get().deleteUser(profileId)
+                        }
+                    }
+                    result.onSuccess {
+                        if (activeProfile == profileId) activeProfile = 0
+                        toast(getString(R.string.container_space_deleted))
+                        refreshScreen()
+                    }.onFailure {
+                        showError(it.message ?: getString(R.string.container_remove_failed))
+                    }
+                }
+            }
+            .show()
     }
 
     private fun createSpace() {
