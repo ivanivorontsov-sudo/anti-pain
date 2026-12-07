@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionCode = 2
-val appVersionName = "1.1.0"
+val appVersionCode = 3
+val appVersionName = "1.2.0"
 
 base {
     archivesName.set("AntiPainClone-$appVersionName")
@@ -30,7 +30,7 @@ android {
     defaultConfig {
         applicationId = "ru.ivanivorontsov.antipain.realme15"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 28
         versionCode = appVersionCode
         versionName = appVersionName
     }
@@ -70,12 +70,12 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     kotlinOptions {
-        jvmTarget = "17"
+        jvmTarget = "21"
     }
 
     buildFeatures {
@@ -112,9 +112,8 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
-    // Shizuku runs narrowly scoped Android shell operations without root.
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    // BlackBox userspace virtualization engine (no root, no ADB/Shizuku).
+    implementation(project(":Bcore"))
 
     // Binary AndroidManifest.xml + resources.arsc read/write.
     // REAndroid ARSCLib, Apache-2.0, pure Java, works on Android.
