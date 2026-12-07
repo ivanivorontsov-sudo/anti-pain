@@ -1,0 +1,4 @@
+[submodule "vendor/MaxCloner"]
+	path = vendor/MaxCloner
+	url = https://github.com/ashiquesheriefofficial-max/MaxCloner.git
+	branch = maxcloner
