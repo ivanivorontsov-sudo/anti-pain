@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: antipain-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Tests and signed APK
@@ -106,18 +110,36 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check that this is still the newest branch commit
+        id: freshness
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/${GITHUB_REPOSITORY}/branches/${GITHUB_REF_NAME}" --jq .commit.sha)"
+          if [[ "$latest" == "$GITHUB_SHA" ]]; then
+            echo "is_current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_current=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping stale release build $GITHUB_SHA; branch now points to $latest."
+          fi
+
       - name: Download APK
+        if: steps.freshness.outputs.is_current == 'true'
         uses: actions/download-artifact@v8
         with:
           name: anti-pain-release-apk
           path: dist
 
       - name: Derive release tag from branch
+        if: steps.freshness.outputs.is_current == 'true'
         id: meta
         shell: bash
         run: echo "tag=${GITHUB_REF_NAME#release/}" >> "$GITHUB_OUTPUT"
 
       - name: Publish release and attach APK
+        if: steps.freshness.outputs.is_current == 'true'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
