@@ -221,6 +221,113 @@ def patch_gms_install_order() -> None:
     write(path, content)
 
 
+
+def patch_launch_intent_null_safety() -> None:
+    path = BASE / "fake/frameworks/BPackageManager.java"
+    content = read(path)
+    start_marker = "    public Intent getLaunchIntentForPackage(String packageName, int userId) {"
+    end_marker = "    public ResolveInfo resolveService("
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate BPackageManager launch-intent method")
+
+    reviewed_source = content[start:end]
+    if "ris.get(0).activityInfo.packageName" not in reviewed_source:
+        raise RuntimeError("Launch-intent method no longer matches the reviewed unsafe source")
+
+    replacement = """    public Intent getLaunchIntentForPackage(String packageName, int userId) {
+        if (packageName == null || packageName.length() == 0) {
+            return null;
+        }
+
+        if (shouldUseFallbackMode()) {
+            Log.w(TAG, "Using fallback launch intent for " + packageName + " due to service failures");
+            return createFallbackLaunchIntent(packageName);
+        }
+
+        Intent intentToResolve = new Intent(Intent.ACTION_MAIN);
+        intentToResolve.addCategory(Intent.CATEGORY_INFO);
+        intentToResolve.setPackage(packageName);
+
+        List<ResolveInfo> ris = queryIntentActivities(
+                intentToResolve,
+                0,
+                intentToResolve.resolveTypeIfNeeded(
+                        BlackBoxCore.getContext().getContentResolver()),
+                userId
+        );
+
+        ActivityInfo launchActivity = findLaunchableActivity(ris, packageName);
+        if (launchActivity == null) {
+            // Some system packages return metadata-only ResolveInfo entries
+            // for CATEGORY_INFO. Try the actual launcher category next.
+            intentToResolve.removeCategory(Intent.CATEGORY_INFO);
+            intentToResolve.addCategory(Intent.CATEGORY_LAUNCHER);
+            ris = queryIntentActivities(
+                    intentToResolve,
+                    0,
+                    intentToResolve.resolveTypeIfNeeded(
+                            BlackBoxCore.getContext().getContentResolver()),
+                    userId
+            );
+            launchActivity = findLaunchableActivity(ris, packageName);
+        }
+
+        if (launchActivity == null) {
+            Log.i(TAG, "No launchable activity for package " + packageName);
+            return null;
+        }
+
+        Intent intent = new Intent(intentToResolve);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.setClassName(launchActivity.packageName, launchActivity.name);
+        return intent;
+    }
+
+    private ActivityInfo findLaunchableActivity(List<ResolveInfo> results, String packageName) {
+        if (results == null || results.isEmpty()) {
+            return null;
+        }
+
+        for (ResolveInfo resolveInfo : results) {
+            if (resolveInfo == null || resolveInfo.activityInfo == null) {
+                continue;
+            }
+
+            ActivityInfo activityInfo = resolveInfo.activityInfo;
+            if (activityInfo.packageName == null || activityInfo.packageName.length() == 0
+                    || activityInfo.name == null || activityInfo.name.length() == 0) {
+                continue;
+            }
+            if (!packageName.equals(activityInfo.packageName)) {
+                continue;
+            }
+            return activityInfo;
+        }
+        return null;
+    }
+
+    private Intent createFallbackLaunchIntent(String packageName) {
+        try {
+            Intent intent = BlackBoxCore.getContext()
+                    .getPackageManager()
+                    .getLaunchIntentForPackage(packageName);
+            if (intent != null) {
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                return intent;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Fallback launch intent failed for " + packageName, e);
+        }
+
+        // Do not return an implicit launcher intent for packages that have no
+        // launcher activity (for example, Google background services).
+        Log.i(TAG, "No host launcher activity for fallback package " + packageName);
+        return null;
+    }
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -230,6 +337,7 @@ def main() -> int:
         patch_copy_executor()
         patch_application_info()
         patch_gms_install_order()
+        patch_launch_intent_null_safety()
         print(
             "Applied Anti-Pain engine fixes: native crash handling, transparent "
             "GMS calls, and complete split/native-library import."
