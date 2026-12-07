@@ -51,8 +51,23 @@ def patch_crash_handlers() -> None:
         )
     content = (
         content[:start]
-        + "    // Experimental crash suppressors are intentionally not initialized.\n"
+        + "    // Experimental crash suppressors are intentionally not initialized.\\n"
         + content[end:]
+    )
+    old_system_hook = """public static void installSystemHooks() {
+        try {
+            SimpleCrashFix.installSimpleFix();
+            Slog.d(TAG, "System hooks installed successfully");
+        } catch (Exception e) {
+            Slog.e(TAG, "Failed to install system hooks", e);
+        }
+    }"""
+    new_system_hook = """public static void installSystemHooks() {
+        Slog.d(TAG, "Experimental crash suppressors remain disabled");
+    }"""
+    content = replace_once(
+        content, old_system_hook, new_system_hook,
+        "Disable the second crash-suppressor entry point",
     )
     if any(item in content for item in required):
         raise RuntimeError("A vendor crash suppressor remains initialized")
