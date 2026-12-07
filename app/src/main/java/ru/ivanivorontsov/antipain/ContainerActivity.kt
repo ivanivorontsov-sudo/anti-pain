@@ -59,6 +59,7 @@ class ContainerActivity : AppCompatActivity() {
         val packageName: String,
         val label: String,
         val icon: Drawable?,
+        val launchable: Boolean,
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -201,7 +202,11 @@ class ContainerActivity : AppCompatActivity() {
                             info.packageName,
                             dp(48),
                         ) ?: runCatching { info.loadIcon(packageManager) }.getOrNull()
-                        VirtualApp(info.packageName, label, icon)
+                        val launchable = runCatching {
+                            BlackBoxCore.getBPackageManager()
+                                .getLaunchIntentForPackage(info.packageName, selected) != null
+                        }.getOrDefault(false)
+                        VirtualApp(info.packageName, label, icon, launchable)
                     }.sortedBy { it.label.lowercase() }
                     ScreenState(
                         profileIds = ids,
@@ -320,9 +325,11 @@ class ContainerActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(10), dp(8), dp(6), dp(8))
                 setBackgroundResource(R.drawable.bg_card_ripple)
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { launchApp(app.packageName) }
+                if (app.launchable) {
+                    setOnClickListener { launchApp(app.packageName) }
+                }
+                isClickable = app.launchable
+                isFocusable = app.launchable
             }
             row.addView(ImageView(this).apply {
                 layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
@@ -341,9 +348,17 @@ class ContainerActivity : AppCompatActivity() {
                 }
             })
 
-            row.addView(smallAction(R.string.container_launch).apply {
-                setOnClickListener { launchApp(app.packageName) }
-            })
+            if (app.launchable) {
+                row.addView(smallAction(R.string.container_launch).apply {
+                    setOnClickListener { launchApp(app.packageName) }
+                })
+            } else {
+                row.addView(TextView(this).apply {
+                    setTextAppearance(R.style.Text_AntiPainClone_Caption)
+                    text = getString(R.string.container_background_component)
+                    setPadding(dp(6), 0, dp(6), 0)
+                })
+            }
             row.addView(smallAction(R.string.container_more).apply {
                 setOnClickListener { showAppMenu(this, app) }
             })
@@ -353,7 +368,9 @@ class ContainerActivity : AppCompatActivity() {
 
     private fun showAppMenu(anchor: View, app: VirtualApp) {
         PopupMenu(this, anchor).apply {
-            menu.add(0, MENU_PIN, 0, R.string.container_pin)
+            if (app.launchable) {
+                menu.add(0, MENU_PIN, 0, R.string.container_pin)
+            }
             menu.add(0, MENU_REMOVE, 1, R.string.container_remove)
             setOnMenuItemClickListener { item ->
                 when (item.itemId) {
