@@ -222,10 +222,12 @@ class ContainerActivity : AppCompatActivity() {
         profileBar.removeAllViews()
         profileIds.forEach { id ->
             val selected = id == activeProfile
-            val button = actionButton(
-                if (id == 0) R.string.container_main_space else R.string.container_space_number,
-            ).apply {
-                if (id != 0) text = getString(R.string.container_space_number, id + 1)
+            val button = actionButton(R.string.container_main_space).apply {
+                text = if (id == 0) {
+                    getString(R.string.container_main_space)
+                } else {
+                    getString(R.string.container_space_number, id + 1)
+                }
                 isSelected = selected
                 alpha = if (selected) 1f else 0.72f
                 setOnClickListener {
@@ -492,11 +494,11 @@ class ContainerActivity : AppCompatActivity() {
                 .setAction(ACTION_LAUNCH_CONTAINER_APP)
                 .putExtra(ContainerShortcutActivity.EXTRA_USER_ID, activeProfile)
                 .putExtra(ContainerShortcutActivity.EXTRA_PACKAGE, app.packageName)
-            val profileLabel = getString(
-                if (activeProfile == 0) R.string.container_main_space
-                else R.string.container_space_number,
-                activeProfile + 1,
-            )
+            val profileLabel = if (activeProfile == 0) {
+                getString(R.string.container_main_space)
+            } else {
+                getString(R.string.container_space_number, activeProfile + 1)
+            }
             val shortcut = ShortcutInfoCompat.Builder(
                 this,
                 "virtual_${activeProfile}_${app.packageName}",
