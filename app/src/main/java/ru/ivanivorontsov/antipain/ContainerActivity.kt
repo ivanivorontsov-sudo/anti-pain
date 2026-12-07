@@ -7,16 +7,24 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.text.InputType
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.widget.doAfterTextChanged
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -42,7 +50,9 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
     private lateinit var storageAccessButton: MaterialButton
+    private lateinit var googleServicesButton: MaterialButton
 
+    private var googleServicesToAdd: List<InstalledApp> = emptyList()
     private var activeProfile = 0
     private var profileIds: List<Int> = listOf(0)
     private var refreshing = false
@@ -121,18 +131,23 @@ class ContainerActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         addAppsButton = actionButton(R.string.container_add_apps).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply {
                 marginEnd = dp(8)
             }
             setOnClickListener { chooseApps() }
         }
         newSpaceButton = actionButton(R.string.container_create_space).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
             setOnClickListener { createSpace() }
         }
         actions.addView(addAppsButton)
         actions.addView(newSpaceButton)
         column.addView(actions, matchWidth(top = 12))
+
+        googleServicesButton = actionButton(R.string.container_google_services).apply {
+            setOnClickListener { connectGoogleServices() }
+        }
+        column.addView(googleServicesButton, matchWidth(top = 8))
 
         column.addView(TextView(this).apply {
             setTextAppearance(R.style.Text_AntiPainClone_Caption)
@@ -179,10 +194,15 @@ class ContainerActivity : AppCompatActivity() {
                     }
                     if (ids.isEmpty()) ids = listOf(0)
                     val selected = if (activeProfile in ids) activeProfile else ids.first()
-                    val originalApps = AppRepository(this@ContainerActivity)
-                        .listInstalledApps()
-                        .associateBy { it.packageName }
+                    val hostApps = AppRepository(this@ContainerActivity).listInstalledApps()
+                    val originalApps = hostApps.associateBy { it.packageName }
                     val installed = core.getInstalledApplications(0, selected).orEmpty()
+                    val virtualPackages = installed.map { it.packageName }.toSet()
+                    val googleServices = GOOGLE_SERVICE_PACKAGES
+                        .mapNotNull { originalApps[it] }
+                        .filter { it.packageName !in virtualPackages }
+                    val hasGoogleServicesOnDevice =
+                        originalApps.containsKey(GOOGLE_PLAY_SERVICES_PACKAGE)
                     val apps = installed.map { info ->
                         val original = originalApps[info.packageName]
                         val label = original?.label ?: runCatching {
@@ -195,7 +215,13 @@ class ContainerActivity : AppCompatActivity() {
                         ) ?: runCatching { info.loadIcon(packageManager) }.getOrNull()
                         VirtualApp(info.packageName, label, icon)
                     }.sortedBy { it.label.lowercase() }
-                    ScreenState(ids, selected, apps)
+                    ScreenState(
+                        profileIds = ids,
+                        selectedProfile = selected,
+                        apps = apps,
+                        googleServices = googleServices,
+                        hasGoogleServicesOnDevice = hasGoogleServicesOnDevice,
+                    )
                 }
             }
 
@@ -211,6 +237,21 @@ class ContainerActivity : AppCompatActivity() {
                 addAppsButton.isEnabled = true
                 newSpaceButton.isEnabled = true
                 updateStorageAccessButton()
+                googleServicesToAdd = state.googleServices
+                googleServicesButton.visibility =
+                    if (state.googleServices.isNotEmpty() || !state.hasGoogleServicesOnDevice) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+                googleServicesButton.isEnabled = state.googleServices.isNotEmpty()
+                googleServicesButton.text = getString(
+                    if (state.hasGoogleServicesOnDevice) {
+                        R.string.container_google_services
+                    } else {
+                        R.string.container_google_services_missing
+                    },
+                )
                 renderProfiles()
                 renderApps(state.apps)
                 importPendingPackageIfNeeded()
@@ -224,6 +265,9 @@ class ContainerActivity : AppCompatActivity() {
                 addAppsButton.isEnabled = false
                 newSpaceButton.isEnabled = false
                 storageAccessButton.visibility = View.GONE
+                googleServicesButton.isEnabled = false
+                googleServicesButton.visibility = View.VISIBLE
+                googleServicesButton.setText(R.string.container_google_services_missing)
             }
             refreshing = false
         }
@@ -233,6 +277,8 @@ class ContainerActivity : AppCompatActivity() {
         val profileIds: List<Int>,
         val selectedProfile: Int,
         val apps: List<VirtualApp>,
+        val googleServices: List<InstalledApp>,
+        val hasGoogleServicesOnDevice: Boolean,
     )
 
     private fun renderProfiles() {
@@ -398,22 +444,117 @@ class ContainerActivity : AppCompatActivity() {
                 return@launch
             }
 
-            val selected = BooleanArray(available.size)
-            val labels = available.map { "${it.label}\n${it.packageName}" }.toTypedArray()
-            MaterialAlertDialogBuilder(this@ContainerActivity)
+            val selectedPackages = linkedSetOf<String>()
+            val content = LinearLayout(this@ContainerActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(8), dp(18), dp(8))
+            }
+            val search = EditText(this@ContainerActivity).apply {
+                hint = getString(R.string.container_search_apps)
+                inputType = InputType.TYPE_CLASS_TEXT
+                setSingleLine(true)
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            }
+            content.addView(search, matchWidth())
+
+            val listView = ListView(this@ContainerActivity).apply {
+                choiceMode = ListView.CHOICE_MODE_MULTIPLE
+                dividerHeight = dp(1)
+            }
+            val adapter = object : ArrayAdapter<InstalledApp>(
+                this@ContainerActivity,
+                android.R.layout.simple_list_item_multiple_choice,
+                available.toMutableList(),
+            ) {
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                    val row = super.getView(position, convertView, parent) as TextView
+                    val app = getItem(position) ?: return row
+                    row.text = "${app.label}\\n${app.packageName}"
+                    row.maxLines = 2
+                    row.ellipsize = TextUtils.TruncateAt.END
+                    row.textSize = 13f
+                    row.setPadding(dp(12), dp(9), dp(12), dp(9))
+                    return row
+                }
+            }
+            listView.adapter = adapter
+            content.addView(
+                listView,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(380),
+                ),
+            )
+
+            val dialog = MaterialAlertDialogBuilder(this@ContainerActivity)
                 .setTitle(R.string.container_choose_apps)
-                .setMultiChoiceItems(labels, selected) { _, which, checked ->
-                    selected[which] = checked
-                }
+                .setView(content)
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.container_add_apps) { _, _ ->
-                    val chosen = available.indices
-                        .filter { selected[it] }
-                        .map { available[it] }
-                    if (chosen.isNotEmpty()) installApps(chosen)
+                .setPositiveButton(R.string.container_add_apps, null)
+                .create()
+
+            listView.setOnItemClickListener { _, _, position, _ ->
+                val app = adapter.getItem(position) ?: return@setOnItemClickListener
+                if (listView.isItemChecked(position)) {
+                    selectedPackages.add(app.packageName)
+                } else {
+                    selectedPackages.remove(app.packageName)
                 }
-                .show()
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled =
+                    selectedPackages.isNotEmpty()
+            }
+
+            search.doAfterTextChanged { editable ->
+                val query = editable?.toString()?.trim().orEmpty()
+                val filtered = available.filter {
+                    query.isEmpty() ||
+                        it.label.contains(query, ignoreCase = true) ||
+                        it.packageName.contains(query, ignoreCase = true)
+                }
+                adapter.clear()
+                adapter.addAll(filtered)
+                listView.clearChoices()
+                filtered.forEachIndexed { index, app ->
+                    if (app.packageName in selectedPackages) {
+                        listView.setItemChecked(index, true)
+                    }
+                }
+            }
+
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                    isEnabled = selectedPackages.isNotEmpty()
+                    setOnClickListener {
+                        val chosen = available.filter { it.packageName in selectedPackages }
+                        dialog.dismiss()
+                        if (chosen.isNotEmpty()) installApps(chosen)
+                    }
+                }
+            }
+            dialog.show()
         }
+    }
+
+    private fun connectGoogleServices() {
+        val available = googleServicesToAdd
+        if (available.isEmpty()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.container_google_services_title)
+                .setMessage(R.string.container_google_services_missing_body)
+                .setPositiveButton(R.string.action_close, null)
+                .show()
+            return
+        }
+
+        val names = available.joinToString("\\n") { "${it.label} (${it.packageName})" }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_google_services_title)
+            .setMessage(getString(R.string.container_google_services_confirm, names))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.container_google_services_add) { _, _ ->
+                installApps(available)
+            }
+            .show()
     }
 
     private fun installApps(apps: List<InstalledApp>) {
@@ -608,7 +749,18 @@ class ContainerActivity : AppCompatActivity() {
         MaterialButton(this).apply {
             setText(label)
             isAllCaps = false
-            minHeight = dp(44)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = dp(48)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            textSize = 12f
+            insetTop = 0
+            insetBottom = 0
+            insetLeft = 0
+            insetRight = 0
+            setPadding(dp(6), dp(4), dp(6), dp(4))
         }
 
     private fun smallAction(label: Int): MaterialButton =
@@ -617,8 +769,16 @@ class ContainerActivity : AppCompatActivity() {
             isAllCaps = false
             minWidth = 0
             minimumWidth = 0
+            maxWidth = dp(88)
             minHeight = dp(40)
-            setPadding(dp(5), 0, dp(5), 0)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER
+            insetTop = 0
+            insetBottom = 0
+            insetLeft = 0
+            insetRight = 0
+            setPadding(dp(4), 0, dp(4), 0)
             textSize = 11f
         }
 
@@ -643,5 +803,11 @@ class ContainerActivity : AppCompatActivity() {
         const val EXTRA_ADD_PACKAGE = "container_add_package"
         private const val MENU_PIN = 1
         private const val MENU_REMOVE = 2
+        private const val GOOGLE_PLAY_SERVICES_PACKAGE = "com.google.android.gms"
+        private val GOOGLE_SERVICE_PACKAGES = listOf(
+            GOOGLE_PLAY_SERVICES_PACKAGE,
+            "com.google.android.gsf",
+            "com.android.vending",
+        )
     }
 }
