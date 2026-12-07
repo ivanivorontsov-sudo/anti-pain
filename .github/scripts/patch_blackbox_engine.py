@@ -438,6 +438,40 @@ def patch_application_creation_fallback() -> None:
     write(path, content)
 
 
+def patch_broadcast_user_routing() -> None:
+    path = BASE / "fake/service/IActivityManagerProxy.java"
+    content = read(path)
+
+    old = """            if (proxyIntent != null) {
+                proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());
+                ProxyBroadcastRecord.saveStub(proxyIntent, intent, BActivityThread.getUserId());
+                args[intentIndex] = proxyIntent;
+            }
+
+            for (int i = 0; i < args.length; i++) {"""
+    new = """            if (proxyIntent != null) {
+                proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());
+                ProxyBroadcastRecord.saveStub(proxyIntent, intent, BActivityThread.getUserId());
+                args[intentIndex] = proxyIntent;
+            }
+
+            // Virtual broadcasts were already routed to the requested BlackBox
+            // profile above. The host Binder call must use the real Android
+            // host user; forwarding USER_ALL (-1) from an app UID causes
+            // INTERACT_ACROSS_USERS SecurityException on Android 16.
+            int userIndex = args.length - 1;
+            if (userIndex >= 0 && args[userIndex] instanceof Integer) {
+                args[userIndex] = BlackBoxCore.getHostUserId();
+            }
+
+            for (int i = 0; i < args.length; i++) {"""
+    content = replace_once(
+        content, old, new,
+        "Map virtual broadcast user IDs to the Android host user",
+    )
+    write(path, content)
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -451,11 +485,12 @@ def main() -> int:
         patch_google_provider_routing()
         patch_fake_play_store_metadata()
         patch_application_creation_fallback()
+        patch_broadcast_user_routing()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
             "virtual Google providers, authentic package metadata, declared "
-            "Application fallback, transparent GMS calls, and complete "
-            "split/native-library import."
+            "Application fallback, host-user broadcast routing, transparent "
+            "GMS calls, and complete split/native-library import."
         )
         return 0
     except Exception as error:
