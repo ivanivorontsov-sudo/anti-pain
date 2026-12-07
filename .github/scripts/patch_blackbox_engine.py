@@ -442,17 +442,10 @@ def patch_broadcast_user_routing() -> None:
     path = BASE / "fake/service/IActivityManagerProxy.java"
     content = read(path)
 
-    old = """            if (proxyIntent != null) {
-                proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());
-                ProxyBroadcastRecord.saveStub(proxyIntent, intent, BActivityThread.getUserId());
-                args[intentIndex] = proxyIntent;
+    anchor = """                args[intentIndex] = proxyIntent;
             }
-
-            for (int i = 0; i < args.length; i++) {"""
-    new = """            if (proxyIntent != null) {
-                proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());
-                ProxyBroadcastRecord.saveStub(proxyIntent, intent, BActivityThread.getUserId());
-                args[intentIndex] = proxyIntent;
+"""
+    replacement = """                args[intentIndex] = proxyIntent;
             }
 
             // Virtual broadcasts were already routed to the requested BlackBox
@@ -463,13 +456,13 @@ def patch_broadcast_user_routing() -> None:
             if (userIndex >= 0 && args[userIndex] instanceof Integer) {
                 args[userIndex] = BlackBoxCore.getHostUserId();
             }
-
-            for (int i = 0; i < args.length; i++) {"""
+"""
     content = replace_once(
-        content, old, new,
+        content, anchor, replacement,
         "Map virtual broadcast user IDs to the Android host user",
     )
     write(path, content)
+
 
 
 def main() -> int:
