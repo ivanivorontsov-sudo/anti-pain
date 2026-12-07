@@ -1,0 +1,54 @@
+package ru.ivanivorontsov.antipain
+
+import android.app.Application
+import android.content.Context
+import android.util.Log
+import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.app.configuration.ClientConfiguration
+
+/**
+ * Starts the embedded BlackBox virtual Android runtime.
+ *
+ * The engine runs inside Anti-Pain: no Android secondary user, ADB, Shizuku
+ * or wireless debugging is needed.
+ */
+class AntiPainApplication : Application() {
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        runCatching {
+            BlackBoxCore.get().doAttachBaseContext(
+                base,
+                object : ClientConfiguration() {
+                    override fun getHostPackageName(): String = base.packageName
+                },
+            )
+        }.onFailure {
+            EngineRuntime.initializationError = it.message ?: it.javaClass.simpleName
+            Log.e(TAG, "Virtual runtime attach failed", it)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        runCatching {
+            BlackBoxCore.get().doCreate()
+            EngineRuntime.initialized = true
+            EngineRuntime.initializationError = null
+        }.onFailure {
+            EngineRuntime.initializationError = it.message ?: it.javaClass.simpleName
+            Log.e(TAG, "Virtual runtime initialization failed", it)
+        }
+    }
+
+    private companion object {
+        const val TAG = "AntiPainRuntime"
+    }
+}
+
+internal object EngineRuntime {
+    @Volatile
+    var initialized: Boolean = false
+
+    @Volatile
+    var initializationError: String? = null
+}
