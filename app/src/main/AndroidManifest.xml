@@ -35,6 +35,18 @@
         </activity>
 
         <activity
+            android:name=".ContainerActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+
+        <activity
+            android:name=".ContainerShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".AppPickerActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
@@ -66,6 +78,14 @@
             android:name=".AboutActivity"
             android:exported="false"
             android:parentActivityName=".SettingsActivity" />
+
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <receiver
             android:name=".InstallStatusReceiver"
