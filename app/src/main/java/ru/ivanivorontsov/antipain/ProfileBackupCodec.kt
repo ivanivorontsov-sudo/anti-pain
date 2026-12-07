@@ -101,7 +101,7 @@ internal object ProfileBackupCodec {
         val headerSize = MAGIC.size + 1
         val header = file.copyOfRange(0, headerSize)
         require(header.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) { "INVALID_BACKUP_MAGIC" }
-        require(header[MAGIC.size].toInt() and 0xff == FORMAT_VERSION) { "UNSUPPORTED_BACKUP_VERSION" }
+        require((header[MAGIC.size].toInt() and 0xff) == FORMAT_VERSION) { "UNSUPPORTED_BACKUP_VERSION" }
 
         val saltStart = headerSize
         val ivStart = saltStart + SALT_BYTES
