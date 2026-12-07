@@ -51,7 +51,7 @@ def patch_crash_handlers() -> None:
         )
     content = (
         content[:start]
-        + "    // Experimental crash suppressors are intentionally not initialized.\\n"
+        + "    // Experimental crash suppressors are intentionally not initialized.\n"
         + content[end:]
     )
     old_system_hook = """public static void installSystemHooks() {
@@ -260,8 +260,7 @@ def patch_launch_intent_null_safety() -> None:
 
         ActivityInfo launchActivity = findLaunchableActivity(ris, packageName);
         if (launchActivity == null) {
-            // Some system packages return metadata-only ResolveInfo entries
-            // for CATEGORY_INFO. Try the actual launcher category next.
+            // Metadata-only CATEGORY_INFO entries are not launchable.
             intentToResolve.removeCategory(Intent.CATEGORY_INFO);
             intentToResolve.addCategory(Intent.CATEGORY_LAUNCHER);
             ris = queryIntentActivities(
@@ -321,11 +320,81 @@ def patch_launch_intent_null_safety() -> None:
             Log.w(TAG, "Fallback launch intent failed for " + packageName, e);
         }
 
-        // Do not return an implicit launcher intent for packages that have no
-        // launcher activity (for example, Google background services).
         Log.i(TAG, "No host launcher activity for fallback package " + packageName);
         return null;
     }
+"""
+    content = content[:start] + replacement + "\n" + content[end:]
+    write(path, content)
+
+
+def patch_google_provider_routing() -> None:
+    path = BASE / "fake/service/IActivityManagerProxy.java"
+    content = read(path)
+    old = """                if (auth.equals("settings")
+                        || auth.equals("media")
+                        || auth.equals("telephony")
+                        || ((String) auth).contains("com.google.android.gms")
+                        || ((String) auth).contains("com.android.vending")
+                        || ((String) auth).contains("com.google.android.gsf")
+                        || auth.equals("com.google.android.gms.chimera")
+                        || auth.equals("com.huawei.android.launcher.settings")
+                        || auth.equals("com.hihonor.android.launcher.settings")) {"""
+    new = """                if (auth.equals("settings")
+                        || auth.equals("media")
+                        || auth.equals("telephony")
+                        || auth.equals("com.huawei.android.launcher.settings")
+                        || auth.equals("com.hihonor.android.launcher.settings")) {"""
+    content = replace_once(
+        content, old, new,
+        "Route Google providers through the virtual provider manager",
+    )
+    write(path, content)
+
+
+def patch_fake_play_store_metadata() -> None:
+    path = BASE / "fake/service/IPackageManagerProxy.java"
+    content = read(path)
+
+    fake_branch = """            if ("com.android.vending".equals(packageName)) {
+                return createFakeGooglePlayServicesPackageInfo();
+            }
+"""
+    content = replace_once(
+        content, fake_branch, "",
+        "Remove fabricated Google Play Store package metadata",
+    )
+
+    start_marker = "        private PackageInfo createFakeGooglePlayServicesPackageInfo() {"
+    end_marker = "\n    }\n\n    @ProxyMethod(\"getPackageUid\")"
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate fabricated Play Store PackageInfo helper")
+    content = content[:start] + content[end:]
+
+    installer_start_marker = '    @ProxyMethod("getInstallerPackageName")'
+    installer_end_marker = '    @ProxyMethod("getSharedLibraries")'
+    start = content.find(installer_start_marker)
+    end = content.find(installer_end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate fabricated installer-package hook")
+    installer_hook = """    @ProxyMethod("getInstallerPackageName")
+    public static class GetInstallerPackageName extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return method.invoke(who, args);
+        }
+    }
+
+"""
+    content = content[:start] + installer_hook + content[end:]
+    if "createFakeGooglePlayServicesPackageInfo" in content:
+        raise RuntimeError("A fabricated Play Store PackageInfo reference remains")
+    if 'return "com.android.vending";' in content:
+        raise RuntimeError("A fabricated Play Store installer response remains")
+    write(path, content)
+
 
 
 def main() -> int:
@@ -338,8 +407,11 @@ def main() -> int:
         patch_application_info()
         patch_gms_install_order()
         patch_launch_intent_null_safety()
+        patch_google_provider_routing()
+        patch_fake_play_store_metadata()
         print(
-            "Applied Anti-Pain engine fixes: native crash handling, transparent "
+            "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
+            "virtual Google providers, authentic package metadata, transparent "
             "GMS calls, and complete split/native-library import."
         )
         return 0
