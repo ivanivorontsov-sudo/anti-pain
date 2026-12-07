@@ -27,6 +27,7 @@ class HistoryAdapter(
     private var entries: List<HistoryEntry>,
     private val onInstall: (HistoryEntry) -> Unit,
     private val onShare: (HistoryEntry) -> Unit,
+    private val onPin: (HistoryEntry) -> Unit,
     private val onDelete: (HistoryEntry) -> Unit,
 ) : RecyclerView.Adapter<HistoryAdapter.ViewHolder>() {
 
@@ -90,13 +91,15 @@ class HistoryAdapter(
         val popup = PopupMenu(anchor.context, anchor)
         popup.menu.add(0, MENU_INSTALL, 0, R.string.history_install)
         popup.menu.add(0, MENU_SHARE, 1, R.string.history_share)
-        popup.menu.add(0, MENU_DELETE, 2, R.string.history_delete)
+        popup.menu.add(0, MENU_PIN, 2, R.string.history_shortcut)
+        popup.menu.add(0, MENU_DELETE, 3, R.string.history_delete)
         popup.menu.findItem(MENU_INSTALL).isEnabled = entry.fileExists
         popup.menu.findItem(MENU_SHARE).isEnabled = entry.fileExists
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_INSTALL -> onInstall(entry)
                 MENU_SHARE -> onShare(entry)
+                MENU_PIN -> onPin(entry)
                 MENU_DELETE -> onDelete(entry)
             }
             true
@@ -121,6 +124,7 @@ class HistoryAdapter(
         const val ICON_DP = 48
         const val MENU_INSTALL = 1
         const val MENU_SHARE = 2
-        const val MENU_DELETE = 3
+        const val MENU_PIN = 3
+        const val MENU_DELETE = 4
     }
 }
