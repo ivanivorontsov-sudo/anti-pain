@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
@@ -13,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
@@ -24,6 +26,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import rikka.shizuku.Shizuku
 
 /** Real Android clone profiles, not rewritten APKs: apps keep their original package and signature. */
@@ -36,6 +39,26 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var permissionButton: MaterialButton
     private lateinit var createSpaceButton: MaterialButton
     private lateinit var addPendingButton: MaterialButton
+    private lateinit var backupButton: MaterialButton
+    private lateinit var restoreButton: MaterialButton
+
+    private var pendingBackupPassword: CharArray? = null
+
+    private val createBackupDocument =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val password = pendingBackupPassword
+            pendingBackupPassword = null
+            if (uri == null) {
+                password?.fill('\\u0000')
+            } else if (password != null) {
+                exportProfileBackup(uri, password)
+            }
+        }
+
+    private val openBackupDocument =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) askImportPassword { password -> readProfileBackup(uri, password) }
+        }
 
     private var pendingPackage: String? = null
     private var refreshing = false
@@ -101,6 +124,24 @@ class ContainerActivity : AppCompatActivity() {
         column.addView(createSpaceButton, matchWidth(top = 14))
         column.addView(addPendingButton, matchWidth(top = 8))
 
+        val backupRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        backupButton = actionButton(R.string.container_backup_export)
+        restoreButton = actionButton(R.string.container_backup_restore)
+        backupRow.addView(backupButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            marginEnd = dp(6)
+        })
+        backupRow.addView(restoreButton, LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+            marginStart = dp(6)
+        })
+        column.addView(backupRow, matchWidth(top = 12))
+        column.addView(TextView(this).apply {
+            setTextAppearance(R.style.Text_AntiPainClone_Caption)
+            text = getString(R.string.container_backup_hint)
+            setPadding(0, dp(6), 0, dp(6))
+        })
+
         column.addView(TextView(this).apply {
             setTextAppearance(R.style.Text_AntiPainClone_Caption)
             text = getString(R.string.container_native_hint)
@@ -124,6 +165,14 @@ class ContainerActivity : AppCompatActivity() {
         permissionButton.setOnClickListener { requestPermission() }
         createSpaceButton.setOnClickListener { askCreateSpace() }
         addPendingButton.setOnClickListener { addPendingApp() }
+        backupButton.setOnClickListener { askExportPassword() }
+        restoreButton.setOnClickListener {
+            if (ContainerManager.hasShizukuPermission()) {
+                openBackupDocument.launch(arrayOf("application/octet-stream", "*/*"))
+            } else {
+                requestPermission()
+            }
+        }
     }
 
     private fun actionButton(label: Int): MaterialButton =
@@ -161,6 +210,9 @@ class ContainerActivity : AppCompatActivity() {
         addPendingButton.visibility = if (pendingPackage.isNullOrBlank()) View.GONE else View.VISIBLE
         addPendingButton.isEnabled = allowed
         addPendingButton.alpha = if (allowed) 1f else 0.5f
+        backupButton.isEnabled = true
+        restoreButton.isEnabled = allowed
+        restoreButton.alpha = if (allowed) 1f else 0.5f
 
         lifecycleScope.launch {
             val spaces = withContext(Dispatchers.IO) {
@@ -323,6 +375,241 @@ class ContainerActivity : AppCompatActivity() {
                 else getString(R.string.container_added_partial, added, lastError ?: "ошибка"),
             )
             refreshScreen()
+        }
+    }
+
+    private fun askExportPassword() {
+        val existing = ContainerManager.all(this)
+        if (existing.isEmpty()) {
+            toast(getString(R.string.container_backup_nothing_to_export))
+            return
+        }
+
+        val passwordInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val confirmInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_confirm)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), 0)
+            addView(passwordInput, matchWidth())
+            addView(confirmInput, matchWidth(top = 8))
+        }
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_export_title)
+            .setMessage(R.string.container_backup_password_help)
+            .setView(fields)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_continue, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = passwordInput.text?.toString().orEmpty()
+                if (value.length < ProfileBackupCodec.MIN_PASSWORD_LENGTH) {
+                    toast(getString(R.string.container_backup_password_short))
+                } else if (value != confirmInput.text?.toString().orEmpty()) {
+                    toast(getString(R.string.container_backup_password_mismatch))
+                } else {
+                    pendingBackupPassword = value.toCharArray()
+                    dialog.dismiss()
+                    createBackupDocument.launch("android-profiles.apbackup")
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun askImportPassword(onPassword: (CharArray) -> Unit) {
+        val passwordInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_import_title)
+            .setMessage(R.string.container_backup_import_help)
+            .setView(passwordInput)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_continue, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = passwordInput.text?.toString().orEmpty()
+                if (value.length < ProfileBackupCodec.MIN_PASSWORD_LENGTH) {
+                    toast(getString(R.string.container_backup_password_short))
+                } else {
+                    dialog.dismiss()
+                    onPassword(value.toCharArray())
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun exportProfileBackup(uri: Uri, password: CharArray) {
+        lifecycleScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                runCatching {
+                    val profiles = ContainerManager.all(this@ContainerActivity).map { space ->
+                        ProfileBackupProfile(space.name, space.packages.distinct())
+                    }
+                    val bytes = ProfileBackupCodec.encode(profiles, password)
+                    try {
+                        val output = contentResolver.openOutputStream(uri, "wt")
+                            ?: throw IllegalStateException("BACKUP_OUTPUT_UNAVAILABLE")
+                        output.use { it.write(bytes) }
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }.exceptionOrNull()
+            }
+            password.fill('\\u0000')
+            if (isFinishing || isDestroyed) return@launch
+            if (error == null) {
+                toast(getString(R.string.container_backup_export_success))
+            } else {
+                toast(getString(R.string.container_backup_export_failed))
+            }
+        }
+    }
+
+    private fun readProfileBackup(uri: Uri, password: CharArray) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("BACKUP_INPUT_UNAVAILABLE")
+                    val bytes = input.use { stream ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= ProfileBackupCodec.MAX_FILE_SIZE_BYTES) {
+                                "BACKUP_TOO_LARGE"
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    }
+                    try {
+                        val profiles = ProfileBackupCodec.decode(bytes, password)
+                        val available = AppRepository(this@ContainerActivity).listInstalledApps()
+                            .map { it.packageName }.toSet()
+                        Triple(profiles, available, bytes.size)
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+            }
+            password.fill('\\u0000')
+            if (isFinishing || isDestroyed) return@launch
+
+            result.onSuccess { (profiles, available, _) -> showRestorePreview(profiles, available) }
+                .onFailure {
+                    toast(
+                        if (it.message == "WRONG_PASSWORD_OR_CORRUPT_BACKUP") {
+                            getString(R.string.container_backup_invalid_password)
+                        } else {
+                            getString(R.string.container_backup_import_failed)
+                        },
+                    )
+                }
+        }
+    }
+
+    private fun showRestorePreview(
+        profiles: List<ProfileBackupProfile>,
+        availablePackages: Set<String>,
+    ) {
+        val total = profiles.sumOf { it.packages.size }
+        val available = profiles.sumOf { profile -> profile.packages.count { it in availablePackages } }
+        val missing = total - available
+        val details = profiles.joinToString(separator = "\\n") { profile ->
+            "• ${profile.name}: ${profile.packages.size}"
+        }
+        val message = getString(
+            R.string.container_backup_preview,
+            profiles.size,
+            total,
+            available,
+            missing,
+        ) + "\\n\\n" + details
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_preview_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.container_backup_restore_action) { _, _ ->
+                restoreProfiles(profiles, availablePackages)
+            }
+            .show()
+    }
+
+    private fun restoreProfiles(
+        profiles: List<ProfileBackupProfile>,
+        availablePackages: Set<String>,
+    ) {
+        if (!ContainerManager.hasShizukuPermission()) {
+            toast(getString(R.string.container_status_permission))
+            requestPermission()
+            return
+        }
+        lifecycleScope.launch {
+            var created = 0
+            var installed = 0
+            var missing = 0
+            var failed = 0
+            var failedProfiles = 0
+
+            for (profile in profiles) {
+                val space = runCatching {
+                    ContainerManager.create(this@ContainerActivity, profile.name)
+                }.getOrElse {
+                    failedProfiles++
+                    failed += profile.packages.size
+                    continue
+                }
+                created++
+                for (pkg in profile.packages) {
+                    if (pkg !in availablePackages || pkg == packageName) {
+                        missing++
+                        continue
+                    }
+                    try {
+                        ContainerManager.add(this@ContainerActivity, space, pkg)
+                        installed++
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                }
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+            refreshScreen()
+            MaterialAlertDialogBuilder(this@ContainerActivity)
+                .setTitle(R.string.container_backup_restore_done_title)
+                .setMessage(
+                    getString(
+                        R.string.container_backup_restore_done,
+                        created,
+                        installed,
+                        missing,
+                        failed,
+                        failedProfiles,
+                    ),
+                )
+                .setPositiveButton(R.string.action_close, null)
+                .show()
         }
     }
 

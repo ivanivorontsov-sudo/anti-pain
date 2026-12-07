@@ -282,4 +282,26 @@
 
 Попробуй добавить исходное приложение в отдельный профиль Android: там оно устанавливается без изменения APK и сертификата.</string>
     <string name="protected_app_open_container">Открыть контейнер</string>
+
+    <string name="container_backup_export">Экспорт профилей</string>
+    <string name="container_backup_restore">Восстановить</string>
+    <string name="container_backup_hint">Зашифрованная резервная копия сохраняет названия пространств и список приложений. Данные приложений, входы и пароли не копируются.</string>
+    <string name="container_backup_nothing_to_export">Пока нет профилей для резервной копии.</string>
+    <string name="container_backup_export_title">Зашифровать резервную копию</string>
+    <string name="container_backup_import_title">Открыть резервную копию</string>
+    <string name="container_backup_password_hint">Пароль (не менее 10 символов)</string>
+    <string name="container_backup_password_confirm">Повтори пароль</string>
+    <string name="container_backup_password_help">Пароль защищает файл шифрованием. Сохрани его отдельно: восстановить файл без пароля нельзя.</string>
+    <string name="container_backup_import_help">Введи пароль, заданный при экспорте.</string>
+    <string name="container_backup_password_short">Пароль должен содержать не менее 10 символов.</string>
+    <string name="container_backup_password_mismatch">Пароли не совпадают.</string>
+    <string name="container_backup_export_success">Зашифрованная резервная копия сохранена.</string>
+    <string name="container_backup_export_failed">Не удалось сохранить резервную копию.</string>
+    <string name="container_backup_import_failed">Файл повреждён или имеет неподдерживаемый формат.</string>
+    <string name="container_backup_invalid_password">Неверный пароль или файл повреждён.</string>
+    <string name="container_backup_preview_title">Проверь восстановление</string>
+    <string name="container_backup_preview">Пространств: %1$d\nПриложений в списке: %2$d\nУстановлено на этом телефоне: %3$d\nНе найдено на этом телефоне: %4$d\n\nБудут созданы новые пространства. Существующие пространства не изменяются.</string>
+    <string name="container_backup_restore_action">Создать пространства</string>
+    <string name="container_backup_restore_done_title">Восстановление завершено</string>
+    <string name="container_backup_restore_done">Создано пространств: %1$d\nУстановлено приложений: %2$d\nНе найдено на телефоне: %3$d\nОшибок добавления: %4$d\nНе удалось создать пространств: %5$d</string>
 </resources>
