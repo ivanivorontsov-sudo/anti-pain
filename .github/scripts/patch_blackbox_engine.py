@@ -397,6 +397,47 @@ def patch_fake_play_store_metadata() -> None:
 
 
 
+def patch_application_creation_fallback() -> None:
+    path = BASE / "app/BActivityThread.java"
+    content = read(path)
+
+    start_marker = """            if (application == null) {
+                Slog.w(TAG, "makeApplication returned null, attempting fallback creation");"""
+    end_marker = """            if (application == null) {
+                Slog.e(TAG, "makeApplication application Error! All attempts failed");"""
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate the unsafe default-Application fallback")
+
+    replacement = """            if (application == null) {
+                Slog.w(TAG, "Framework makeApplication returned null; restoring the declared Application class");
+                application = createApplicationWithFallback(applicationInfo);
+            }
+"""
+    content = content[:start] + replacement + content[end:]
+
+    old_class_line = "Class<?> appClass = classLoader.loadClass(appInfo.className);"
+    count = content.count(old_class_line)
+    if count != 2:
+        raise RuntimeError(
+            "Expected both Application fallback loaders to handle a missing class name, "
+            + "found " + str(count)
+        )
+    new_class_lines = """String applicationClassName = appInfo.className;
+            if (applicationClassName == null || applicationClassName.length() == 0) {
+                applicationClassName = Application.class.getName();
+            }
+            Class<?> appClass = classLoader.loadClass(applicationClassName);"""
+    content = content.replace(old_class_line, new_class_lines)
+
+    if "makeApplication(true, null)" in content:
+        raise RuntimeError("The default-Application fallback is still present")
+    if "createApplicationWithFallback(applicationInfo)" not in content:
+        raise RuntimeError("Declared Application fallback is not wired into handleBindApplication")
+    write(path, content)
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -409,10 +450,12 @@ def main() -> int:
         patch_launch_intent_null_safety()
         patch_google_provider_routing()
         patch_fake_play_store_metadata()
+        patch_application_creation_fallback()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
-            "virtual Google providers, authentic package metadata, transparent "
-            "GMS calls, and complete split/native-library import."
+            "virtual Google providers, authentic package metadata, declared "
+            "Application fallback, transparent GMS calls, and complete "
+            "split/native-library import."
         )
         return 0
     except Exception as error:
