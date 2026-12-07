@@ -33,6 +33,18 @@ jobs:
       - name: Minimize inherited virtual-engine permissions
         run: python3 .github/scripts/sanitize_blackbox_manifest.py
 
+      - name: Keep actual device properties in virtual apps
+        shell: bash
+        run: |
+          set -euo pipefail
+          native_mk="vendor/MaxCloner/Bcore/src/main/cpp/Android.mk"
+          grep -q 'Utils/VirtualSpoof.cpp' "$native_mk"
+          sed -i '/Utils\/VirtualSpoof\.cpp/d' "$native_mk"
+          if grep -q 'Utils/VirtualSpoof.cpp' "$native_mk"; then
+            echo "VirtualSpoof.cpp is still part of the native build."
+            exit 1
+          fi
+
       - name: Exclude unused anti-detection hooks from the native build
         shell: bash
         run: |
