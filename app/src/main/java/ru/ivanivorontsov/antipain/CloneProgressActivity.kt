@@ -17,6 +17,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import ru.ivanivorontsov.antipain.databinding.ActivityCloneProgressBinding
 import ru.ivanivorontsov.antipain.databinding.ActivityCloneResultBinding
 import ru.ivanivorontsov.antipain.databinding.ItemStepBinding
@@ -42,6 +43,7 @@ class CloneProgressActivity : AppCompatActivity() {
     private val stepRows = mutableListOf<ItemStepBinding>()
     private var results: List<CloneResult> = emptyList()
     private var batchWarning: String? = null
+    private var originalPackageForProtection: String? = null
     private var isCloning = false
 
     private val batchActionButtons = LinkedHashMap<String, TextView>()
@@ -169,6 +171,7 @@ class CloneProgressActivity : AppCompatActivity() {
     private fun startClone() {
         if (isCloning) return
         val originalPackage = intent.getStringExtra(EXTRA_ORIGINAL_PACKAGE)
+        originalPackageForProtection = originalPackage
         val singlePkg = intent.getStringExtra(EXTRA_NEW_PACKAGE)
         val singleLabel = intent.getStringExtra(EXTRA_NEW_LABEL)
 
@@ -273,6 +276,10 @@ class CloneProgressActivity : AppCompatActivity() {
                 throw e
             } catch (e: Throwable) {
                 if (isFinishing || isDestroyed) return@launch
+                if (e is GooglePlayProtectedAppException) {
+                    showGooglePlayProtectionDialog(e.marker)
+                    return@launch
+                }
                 fail(ApkInstaller.readableError(this@CloneProgressActivity, e))
             } finally {
                 isCloning = false
@@ -342,6 +349,26 @@ class CloneProgressActivity : AppCompatActivity() {
     private fun fail(message: String) {
         toast(getString(R.string.clone_failed, message))
         finish()
+    }
+
+    private fun showGooglePlayProtectionDialog(marker: String) {
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.protected_app_title)
+            .setMessage(getString(R.string.protected_app_body, marker))
+            .setPositiveButton(R.string.protected_app_open_container) { _, _ ->
+                startActivity(
+                    Intent(this, ContainerActivity::class.java)
+                        .putExtra(
+                            ContainerActivity.EXTRA_ADD_PACKAGE,
+                            originalPackageForProtection,
+                        ),
+                )
+                finish()
+            }
+            .setNegativeButton(R.string.action_close) { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
     }
 
     // ---------------------------------------------------------------- Layar 4
