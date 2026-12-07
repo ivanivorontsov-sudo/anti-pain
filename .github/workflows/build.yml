@@ -30,15 +30,19 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Align the native sandbox path with the Anti-Pain package ID
+      - name: Minimize inherited virtual-engine permissions
+        run: python3 .github/scripts/sanitize_blackbox_manifest.py
+
+      - name: Exclude unused anti-detection hooks from the native build
         shell: bash
         run: |
           set -euo pipefail
-          native_file="vendor/MaxCloner/Bcore/src/main/cpp/Utils/AntiDetection.cpp"
-          grep -q '"/data/data/com.maxcloner.app",' "$native_file"
-          grep -q 'ru.ivanivorontsov.antipain.realme15.v12' app/build.gradle.kts
-          if ! grep -q '"/data/data/ru.ivanivorontsov.antipain.realme15.v12",' "$native_file"; then
-            sed -i '/"\/data\/data\/com.maxcloner.app",/a\    "/data/data/ru.ivanivorontsov.antipain.realme15.v12",' "$native_file"
+          native_mk="vendor/MaxCloner/Bcore/src/main/cpp/Android.mk"
+          grep -q 'Utils/AntiDetection.cpp' "$native_mk"
+          sed -i '/Utils\/AntiDetection\.cpp/d' "$native_mk"
+          if grep -q 'Utils/AntiDetection.cpp' "$native_mk"; then
+            echo "AntiDetection.cpp is still part of the native build."
+            exit 1
           fi
 
       - name: Set up JDK 21
@@ -131,6 +135,21 @@ jobs:
         with:
           name: anti-pain-release-apk
           path: dist
+
+      - name: Remove stale v1.1 APK from the v1.2.0 release
+        if: steps.freshness.outputs.is_current == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.2.0" --jq '.assets[]? | select(.name == "AntiPainClone-1.1.0-release.apk") | .id' | head -n 1)"
+          if [[ -n "$asset_id" ]]; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/$asset_id"
+            echo "Removed stale v1.1.0 APK asset from release v1.2.0."
+          else
+            echo "No stale v1.1.0 APK asset found in release v1.2.0."
+          fi
 
       - name: Derive release tag from branch
         if: steps.freshness.outputs.is_current == 'true'
