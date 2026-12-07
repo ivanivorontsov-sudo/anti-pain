@@ -238,9 +238,21 @@
     <string name="container_button">Виртуальные копии · без ADB</string>
     <string name="container_title">Виртуальные приложения</string>
     <string name="container_intro">Добавляй приложения в изолированные пространства прямо внутри Anti-Pain. Не нужны Shizuku, root, ADB или беспроводная отладка.</string>
-    <string name="container_status_loading">Запускаем виртуальную среду…</string>\n    <string name="container_status_failed">Ошибка виртуальной среды: %1$s</string>\n    <string name="container_engine_error">Виртуальная среда не инициализирована: %1$s</string>\n    <string name="container_storage_access">Разрешить доступ к общим файлам (по необходимости)</string>
+    <string name="container_status_loading">Запускаем виртуальную среду…</string>
+    <string name="container_status_failed">Ошибка виртуальной среды: %1$s</string>
+    <string name="container_engine_error">Виртуальная среда не инициализирована: %1$s</string>
+    <string name="container_storage_access">Разрешить доступ к общим файлам (по необходимости)</string>
     <string name="container_storage_access_open_failed">Не удалось открыть настройки доступа к файлам.</string>
-    <string name="container_spaces_heading">Пространства</string>\n    <string name="container_main_space">Основное</string>\n    <string name="container_space_number">Пространство %1$d</string>\n    <string name="container_more">⋮</string>\n    <string name="container_shortcut_requested">Запрошено закрепление ярлыка на главном экране.</string>\n    <string name="container_already_added">Приложение уже находится в этом пространстве.</string>\n    <string name="container_install_failed">Не удалось установить «%1$s» в контейнер.</string>\n    <string name="container_remove_failed">Не удалось удалить копию приложения.</string>\n    <string name="container_space_create_failed">Не удалось создать виртуальное пространство.</string>\n    <string name="container_status_stopped">Встроенная виртуальная среда ещё не запущена.</string>
+    <string name="container_spaces_heading">Пространства</string>
+    <string name="container_main_space">Основное</string>
+    <string name="container_space_number">Пространство %1$d</string>
+    <string name="container_more">⋮</string>
+    <string name="container_shortcut_requested">Запрошено закрепление ярлыка на главном экране.</string>
+    <string name="container_already_added">Приложение уже находится в этом пространстве.</string>
+    <string name="container_install_failed">Не удалось установить «%1$s» в контейнер.</string>
+    <string name="container_remove_failed">Не удалось удалить копию приложения.</string>
+    <string name="container_space_create_failed">Не удалось создать виртуальное пространство.</string>
+    <string name="container_status_stopped">Встроенная виртуальная среда ещё не запущена.</string>
     <string name="container_status_permission">Запускается встроенная виртуальная среда…</string>
     <string name="container_status_ready">Виртуальная среда готова. Выбирай приложение и добавляй его в это пространство.</string>
     <string name="container_open_shizuku">Открыть или установить Shizuku</string>
@@ -251,7 +263,7 @@
     <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Для работы с общей памятью некоторым приложениям понадобится доступ ко всем файлам. Защиту Play Integrity Anti-Pain не обходит.</string>
     <string name="container_empty">Пока нет пространств. Создай первое, затем добавь приложения.</string>
     <string name="container_add_apps">Добавить приложения</string>
-    <string name="container_delete_space">Удалить профиль</string>
+    <string name="container_delete_space">Удалить пространство</string>
     <string name="container_no_apps">В этом профиле пока нет приложений.</string>
     <string name="container_choose_apps">Выбери приложения для пространства</string>
     <string name="container_launch">Открыть</string>
@@ -277,7 +289,9 @@
     <string name="container_shortcut_request_failed">Не получилось запросить ярлык. Проверь поддержку ярлыков лаунчером.</string>
     <string name="container_open_shizuku_failed">Не удалось открыть Shizuku.</string>
     <string name="container_profile_error_title">Профиль не создан</string>
-    <string name="container_profile_error_body">Внутренняя виртуальная среда не смогла выполнить операцию:\n\n%1$s</string>
+    <string name="container_profile_error_body">Внутренняя виртуальная среда не смогла выполнить операцию:
+
+%1$s</string>
     <string name="container_launch_failed">Не удалось запустить приложение в профиле.</string>
     <string name="protected_app_title">Найдена защита Google Play</string>
     <string name="protected_app_body">В APK найден компонент автоматической защиты (%1$s). Переподписанная копия может блокироваться проверкой установки. Клонатор не изменяет и не отключает защиту.
