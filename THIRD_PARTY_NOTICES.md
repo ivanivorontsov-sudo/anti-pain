@@ -1,5 +1,11 @@
 # Уведомления о стороннем коде
 
+## OpenClone — APK-клонирование
+
+Часть интерфейса и APK-режима основана на [Nbill27/OpenClone](https://github.com/Nbill27/openclone).
+
+Copyright (c) 2026 Nabil Deja. Лицензия MIT. Полный текст сохранён в `THIRD_PARTY_LICENSES/OPENCLONE-MIT.txt`.
+
 ## BlackBox / NewBlackbox / MaxCloner — виртуальный Android-движок
 
 Anti-Pain 1.2.0 включает движок виртуализации MaxCloner в виде закреплённого Git submodule: `vendor/MaxCloner`.
