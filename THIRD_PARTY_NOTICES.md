@@ -21,4 +21,9 @@ Apache License 2.0. Используется для подписания APK.
 Bouncy Castle License. Используется для генерации сертификатов и ключей.
 Проект: https://www.bouncycastle.org/
 
+## Shizuku API и Provider
+
+MIT License. Используются для ограниченного доступа к системным командам Android через Shizuku User Service; root не требуется.
+Проект: https://github.com/RikkaApps/Shizuku-API
+
 Корневой код репозитория Anti-Pain распространяется по GNU AGPL-3.0 (см. `LICENSE`). Каждый сторонний компонент сохраняет собственную лицензию.
