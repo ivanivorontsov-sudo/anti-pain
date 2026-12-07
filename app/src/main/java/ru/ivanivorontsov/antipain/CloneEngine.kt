@@ -70,6 +70,13 @@ class CloneEngine(private val context: Context) {
         }
         require(config.newLabel.isNotBlank()) { "Nama clone tidak boleh kosong" }
 
+        val protectedMarker = GooglePlayProtectionDetector.findMarker(
+            listOf(app.sourceDir) + app.splitSourceDirs,
+        )
+        if (protectedMarker != null) {
+            throw GooglePlayProtectedAppException(protectedMarker)
+        }
+
         val workDir = File(context.cacheDir, "clone-${System.currentTimeMillis()}").apply { mkdirs() }
         val outDir = File(context.filesDir, "clones").apply { mkdirs() }
         val unsignedFile = File(workDir, "unsigned.apk")
