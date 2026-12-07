@@ -28,7 +28,7 @@ class ContainerShellService() : IContainerShell.Stub() {
             "--user-type", CLONE_PROFILE_TYPE,
             "$PROFILE_PREFIX $number",
         )
-        val userId = Regex("""created user id (\\d+)""", RegexOption.IGNORE_CASE)
+        val userId = Regex("""created user id (\d+)""", RegexOption.IGNORE_CASE)
             .find(output)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: return failure(output)
         if (userId <= 0) return "Failure: invalid user id"
@@ -59,7 +59,7 @@ class ContainerShellService() : IContainerShell.Stub() {
 
     override fun listProfiles(): String {
         val users = run("pm", "list", "users")
-        val regex = Regex("""UserInfo\\{(\\d+):Anti-Pain Space (\\d+):""")
+        val regex = Regex("""UserInfo\{(\d+):Anti-Pain Space (\d+):""")
         return users.lines().mapNotNull { line ->
             val match = regex.find(line) ?: return@mapNotNull null
             val userId = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
@@ -71,13 +71,13 @@ class ContainerShellService() : IContainerShell.Stub() {
                 .filter { isPackage(it) && it != SELF_PACKAGE }
                 .toList()
             userId.toString() + "|" + number + "|" + packages.joinToString(",")
-        }.joinToString("\\n")
+        }.joinToString("\n")
     }
 
     private fun isOurProfile(userId: Int): Boolean {
         if (userId <= 0) return false
         val users = run("pm", "list", "users")
-        return Regex("""UserInfo\\{$userId:Anti-Pain Space \\d+:""").containsMatchIn(users)
+        return Regex("""UserInfo\{$userId:Anti-Pain Space \d+:""").containsMatchIn(users)
     }
 
     private fun run(vararg command: String): String = run(15L, *command)
@@ -89,7 +89,7 @@ class ContainerShellService() : IContainerShell.Stub() {
             val reader = Thread {
                 try {
                     process.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { output.append(it).append('\\n') }
+                        lines.forEach { output.append(it).append('\n') }
                     }
                 } catch (_: Exception) {
                     // The process exit code and captured output below describe the failure.
@@ -103,7 +103,11 @@ class ContainerShellService() : IContainerShell.Stub() {
             }
             reader.join(2_000)
             val text = output.toString().trim()
-            if (process.exitValue() == 0) text else "Failure: $text"
+            if (process.exitValue() == 0 && !text.startsWith("Error:", ignoreCase = true)) {
+                text
+            } else {
+                "Failure: $text"
+            }
         } catch (e: Exception) {
             "Failure: " + (e.message ?: e.javaClass.simpleName)
         }
@@ -119,6 +123,6 @@ class ContainerShellService() : IContainerShell.Stub() {
         const val SELF_PACKAGE = "ru.ivanivorontsov.antipain.realme15"
         const val PROFILE_PREFIX = "Anti-Pain Space"
         const val CLONE_PROFILE_TYPE = "android.os.usertype.profile.CLONE"
-        val PACKAGE_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\\\.[A-Za-z][A-Za-z0-9_]*)+$")
+        val PACKAGE_REGEX = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     }
 }
