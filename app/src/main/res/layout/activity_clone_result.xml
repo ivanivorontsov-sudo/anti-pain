@@ -253,6 +253,17 @@
                 android:drawableTint="@color/text_on_white"
                 android:text="@string/install_app" />
 
+            <Button
+                android:id="@+id/pinShortcutButton"
+                style="@style/Widget.AntiPainClone.Button.Outline"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:drawableStart="@drawable/ic_home"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/accent_white"
+                android:text="@string/pin_shortcut" />
+
             <LinearLayout
                 android:id="@+id/secondaryActionsRow"
                 android:layout_width="match_parent"
