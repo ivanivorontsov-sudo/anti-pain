@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionCode = 1
-val appVersionName = "1.0.0"
+val appVersionCode = 2
+val appVersionName = "1.1.0"
 
 base {
     archivesName.set("AntiPainClone-$appVersionName")
@@ -28,7 +28,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ru.ivanivorontsov.antipain"
+        applicationId = "ru.ivanivorontsov.antipain.realme15"
         minSdk = 26
         targetSdk = 36
         versionCode = appVersionCode
@@ -80,6 +80,8 @@ android {
 
     buildFeatures {
         viewBinding = true
+        aidl = true
+        buildConfig = true
     }
 
     // Print full assertion messages in CI logs; the default only shows the
@@ -109,6 +111,10 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // Shizuku runs narrowly scoped Android shell operations without root.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 
     // Binary AndroidManifest.xml + resources.arsc read/write.
     // REAndroid ARSCLib, Apache-2.0, pure Java, works on Android.
