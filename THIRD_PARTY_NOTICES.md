@@ -1,29 +1,41 @@
 # Уведомления о стороннем коде
 
-## OpenClone
+## BlackBox / NewBlackbox / MaxCloner — виртуальный Android-движок
 
-Код движка и интерфейса Клонатора основан на проекте [Nbill27/OpenClone](https://github.com/Nbill27/openclone).
+Anti-Pain 1.2.0 включает движок виртуализации MaxCloner в виде закреплённого Git submodule: `vendor/MaxCloner`.
 
-Copyright (c) 2026 Nabil Deja. Лицензия MIT. Полный исходный текст лицензии находится в `THIRD_PARTY_LICENSES/OPENCLONE-MIT.txt`.
+- MaxCloner: https://github.com/ashiquesheriefofficial-max/MaxCloner
+- Основа NewBlackbox: https://github.com/ALEX5402/NewBlackbox
+- Исходная реализация BlackBox: проект BlackBox virtual engine
+- Лицензия: Apache License 2.0.
+- Copyright и attribution: см. `vendor/MaxCloner/NOTICE` и `vendor/MaxCloner/LICENSE`.
+
+В соответствии с Apache-2.0 сохраняются исходные лицензия и уведомления. Изменения приложения Anti-Pain выполняются в отдельном корневом коде; workflow также добавляет путь пакета Anti-Pain в список host-путей нативного движка при сборке.
+
+В форке MaxCloner автоматическая отправка log-файлов отключена: `ClientConfiguration.getLogSenderChatId()` возвращает `null`. Anti-Pain не задаёт Telegram chat ID для отправки логов.
 
 ## REAndroid ARSCLib
 
-Apache License 2.0. Используется для чтения и изменения бинарного AndroidManifest.xml и таблиц ресурсов.
+Apache License 2.0. Используется в APK-режиме для чтения и редактирования бинарного AndroidManifest.xml и таблиц ресурсов.
+
 Проект: https://github.com/REAndroid/ARSCLib
 
 ## Android apksig
 
-Apache License 2.0. Используется для подписания APK.
+Apache License 2.0. Библиотека AOSP используется для подписания APK-копий.
+
 Проект: https://android.googlesource.com/platform/tools/apksig/
 
 ## Bouncy Castle
 
-Bouncy Castle License. Используется для генерации сертификатов и ключей.
+Bouncy Castle License. Используется в APK-режиме для генерации сертификатов и ключей.
+
 Проект: https://www.bouncycastle.org/
 
-## Shizuku API и Provider
+## AndroidX и Material Components
 
-MIT License. Используются для ограниченного доступа к системным командам Android через Shizuku User Service; root не требуется.
-Проект: https://github.com/RikkaApps/Shizuku-API
+Используются AndroidX Core, AppCompat, RecyclerView, Lifecycle, Kotlin Coroutines и Google Material Components. Условия распространения — лицензии соответствующих проектов (Apache-2.0).
 
-Корневой код репозитория Anti-Pain распространяется по GNU AGPL-3.0 (см. `LICENSE`). Каждый сторонний компонент сохраняет собственную лицензию.
+## Корневой проект
+
+Лицензия кода Anti-Pain указана в корневом файле `LICENSE`. Каждая сторонняя библиотека и вложенный виртуальный движок сохраняют собственную лицензию.
