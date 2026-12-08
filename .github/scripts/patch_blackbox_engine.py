@@ -1620,7 +1620,7 @@ def patch_broadcast_user_routing() -> None:
 
 
 
-ef main() -> int:
+def main() -> int:
     try:
         patch_crash_handlers()
         patch_gms_proxy()
