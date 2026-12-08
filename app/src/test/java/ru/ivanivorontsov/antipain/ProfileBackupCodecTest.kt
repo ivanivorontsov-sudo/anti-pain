@@ -61,6 +61,16 @@ class ProfileBackupCodecTest {
     }
 
     @Test
+    fun `passwords longer than the supported limit are rejected`() {
+        expectFailure("PASSWORD_TOO_LONG") {
+            ProfileBackupCodec.encode(
+                sample,
+                CharArray(ProfileBackupCodec.MAX_PASSWORD_LENGTH + 1) { 'x' },
+            )
+        }
+    }
+
+    @Test
     fun `short passwords and malformed package names are rejected`() {
         expectFailure("PASSWORD_TOO_SHORT") {
             ProfileBackupCodec.encode(sample, "short".toCharArray())
