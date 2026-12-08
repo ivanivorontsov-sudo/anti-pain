@@ -30,6 +30,14 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Validate release source metadata
+        if: startsWith(github.ref, 'refs/heads/release/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#release/}"
+          python3 .github/scripts/validate_release_metadata.py --version "$VERSION"
+
       - name: Apply reviewed virtual-engine compatibility fixes
         run: python3 .github/scripts/patch_blackbox_engine.py
 
@@ -134,6 +142,15 @@ jobs:
       - name: Build signed release APK
         run: ./gradlew assembleRelease --no-daemon
 
+      - name: Validate built APK metadata and filename
+        if: startsWith(github.ref, 'refs/heads/release/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#release/}"
+          APK="app/build/outputs/apk/release/CloneStudio-$VERSION-release.apk"
+          python3 .github/scripts/validate_release_metadata.py --version "$VERSION" --apk "$APK"
+
       - name: Upload APK for release
         uses: actions/upload-artifact@v7
         with:
@@ -163,6 +180,37 @@ jobs:
           else
             echo "is_current=false" >> "$GITHUB_OUTPUT"
             echo "Skipping stale release build $GITHUB_SHA; branch now points to $latest."
+          fi
+
+      - name: Retarget the release tag and remove stale APK assets
+        if: steps.freshness.outputs.is_current == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#release/}"
+          REF_PATH="repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"
+
+          # A previous build may have published this tag with mismatched
+          # Gradle metadata. Move the tag to the exact commit just verified.
+          if gh api "$REF_PATH" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+
+          # Do not leave an older APK beside the corrected asset under the
+          # same release page; users must see one unambiguous install target.
+          if RELEASE_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id 2>/dev/null)"; then
+            ASSET_IDS="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+              --paginate --jq '.[] | select(.name | endswith("-release.apk")) | .id')"
+            while IFS= read -r ASSET_ID; do
+              [[ -z "$ASSET_ID" ]] && continue
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" >/dev/null
+            done <<< "$ASSET_IDS"
           fi
 
       - name: Download APK
