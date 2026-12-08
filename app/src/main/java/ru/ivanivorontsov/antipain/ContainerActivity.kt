@@ -44,6 +44,7 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var profileBar: LinearLayout
     private lateinit var appsHost: LinearLayout
     private lateinit var searchInput: EditText
+    private lateinit var spaceTitle: TextView
     private var allVirtualApps: List<VirtualApp> = emptyList()
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
@@ -93,13 +94,13 @@ class ContainerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
+        spaceTitle = TextView(this).apply {
             setTextAppearance(R.style.Text_AntiPainClone_BrandTitle)
             text = getString(R.string.container_main_space)
             setTextColor(android.graphics.Color.rgb(35, 40, 58))
             setOnClickListener { showSpaceMenu(this) }
         }
-        header.addView(title, LinearLayout.LayoutParams(0, dp(52), 1f))
+        header.addView(spaceTitle, LinearLayout.LayoutParams(0, dp(52), 1f))
         val spaceArrow = TextView(this).apply {
             text = "⌄"
             textSize = 25f
@@ -333,6 +334,8 @@ class ContainerActivity : AppCompatActivity() {
     )
 
     private fun renderProfiles() {
+        spaceTitle.text = if (activeProfile == 0) getString(R.string.container_main_space)
+            else getString(R.string.container_space_number, activeProfile + 1)
         // The active profile is presented as a compact Space selector in the header.
         // Keep profileBar available for compatibility with the existing state flow.
         profileBar.removeAllViews()
