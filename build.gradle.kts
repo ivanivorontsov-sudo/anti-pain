@@ -1,4 +1,4 @@
-// Top-level build file for AntiPainClone.
+// Top-level build file for Clone Studio.
 plugins {
     id("com.android.application") version "8.13.2" apply false
     id("com.android.library") version "8.13.2" apply false
