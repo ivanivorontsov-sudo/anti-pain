@@ -1091,9 +1091,113 @@ def patch_google_system_account_manager_bridge() -> None:
 
 
 def patch_firebase_analytics_registrar_discovery() -> None:
+    registrar_key = (
+        "com.google.firebase.components:"
+        "com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar"
+    )
+
+    # Firebase ComponentDiscovery queries services with GET_META_DATA. The
+    # virtual PackageManager must route that query into the virtual profile and
+    # remove only the known failing optional registrar from Suno's result.
+    wrapper_path = BASE / "fake/frameworks/BPackageManager.java"
+    wrapper = read(wrapper_path)
+    query_marker = "    public List<ResolveInfo> queryBroadcastReceivers(Intent intent, int flags, String resolvedType, int userId) {"
+    query_method = """    public List<ResolveInfo> queryIntentServices(Intent intent, int flags, int userId) {
+        if (intent == null) {
+            return Collections.emptyList();
+        }
+        try {
+            IBPackageManagerService service = getService();
+            if (service != null) {
+                return service.queryIntentServices(intent, flags, userId);
+            }
+            Log.w(TAG, "PackageManager service is null for queryIntentServices");
+        } catch (android.os.DeadObjectException error) {
+            Log.w(TAG, "PackageManager service died during queryIntentServices; retrying", error);
+            clearServiceCache();
+            try {
+                IBPackageManagerService service = getService();
+                if (service != null) {
+                    return service.queryIntentServices(intent, flags, userId);
+                }
+            } catch (Exception retryError) {
+                Log.e(TAG, "queryIntentServices retry failed", retryError);
+            }
+        } catch (RemoteException error) {
+            Log.e(TAG, "queryIntentServices failed", error);
+        }
+        return Collections.emptyList();
+    }
+
+"""
+    if "public List<ResolveInfo> queryIntentServices(Intent intent, int flags, int userId)" not in wrapper:
+        wrapper = replace_once(
+            wrapper, query_marker, query_method + query_marker,
+            "Expose virtual queryIntentServices through BPackageManager",
+        )
+    write(wrapper_path, wrapper)
+
     path = BASE / "fake/service/IPackageManagerProxy.java"
     content = read(path)
+    hook_marker = '    @ProxyMethod("queryIntentReceivers")'
+    query_hook = """    @ProxyMethod("queryIntentServices")
+    public static class QueryIntentServices extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
+            if (intent == null) {
+                return method.invoke(who, args);
+            }
 
+            // IPackageManager signatures differ across Android releases:
+            // resolvedType is a String, flags may be int or long, and userId
+            // follows the flags. Select the first numeric argument after Intent.
+            int intentIndex = MethodParameterUtils.getIndex(args, Intent.class);
+            int flags = 0;
+            for (int i = intentIndex + 1; i < args.length; i++) {
+                if (args[i] instanceof Integer || args[i] instanceof Long) {
+                    flags = MethodParameterUtils.toInt(args[i]);
+                    break;
+                }
+            }
+
+            List<ResolveInfo> resolves = BlackBoxCore.getBPackageManager()
+                    .queryIntentServices(intent, flags, BActivityThread.getUserId());
+
+            if ("com.suno.android".equals(BActivityThread.getAppPackageName())
+                    && resolves != null) {
+                String registrarKey =
+                        "com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar";
+                for (ResolveInfo resolveInfo : resolves) {
+                    if (resolveInfo == null || resolveInfo.serviceInfo == null
+                            || resolveInfo.serviceInfo.metaData == null) {
+                        continue;
+                    }
+                    if (resolveInfo.serviceInfo.metaData.containsKey(registrarKey)) {
+                        resolveInfo.serviceInfo.metaData.remove(registrarKey);
+                        Slog.w(TAG, "Skipped the failing optional Firebase Analytics registrar in Suno ComponentDiscovery");
+                    }
+                }
+            }
+
+            if (resolves == null) {
+                resolves = java.util.Collections.emptyList();
+            }
+            if (method.getReturnType().getName().endsWith("ParceledListSlice")) {
+                return ParceledListSliceCompat.create(resolves);
+            }
+            return resolves;
+        }
+    }
+
+"""
+    content = replace_once(
+        content, hook_marker, query_hook + hook_marker,
+        "Route Firebase ComponentDiscovery service queries through the virtual PackageManager",
+    )
+
+    # Keep a secondary safeguard for clients that fetch ServiceInfo directly
+    # instead of using ComponentDiscovery's service query.
     old = """            ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
             if (serviceInfo != null)
                 return serviceInfo;
@@ -1101,23 +1205,24 @@ def patch_firebase_analytics_registrar_discovery() -> None:
     new = """            ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
             if (serviceInfo != null) {
                 if ("com.suno.android".equals(BActivityThread.getAppPackageName())
-                        && serviceInfo.metaData != null) {
-                    String analyticsRegistrar =
-                            "com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar";
-                    if (serviceInfo.metaData.containsKey(analyticsRegistrar)) {
-                        // This optional registrar crashes Firebase initialization in
-                        // the current Suno build inside its virtual PackageManager.
-                        // Keep FirebaseApp, Crashlytics and other registrars intact.
-                        serviceInfo.metaData.remove(analyticsRegistrar);
-                        Slog.w(TAG, "Skipped the failing optional Firebase Analytics registrar for Suno");
-                    }
+                        && serviceInfo.metaData != null
+                        && serviceInfo.metaData.containsKey(
+                                "com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar")) {
+                    serviceInfo.metaData.remove(
+                            "com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar");
+                    Slog.w(TAG, "Skipped the failing optional Firebase Analytics registrar in ServiceInfo");
                 }
                 return serviceInfo;
             }
 """
-    content = replace_once(content, old, new, "Skip only Suno's failing optional Firebase Analytics registrar")
-    if "Skipped the failing optional Firebase Analytics registrar for Suno" not in content:
-        raise RuntimeError("Firebase registrar compatibility diagnostic missing")
+    content = replace_once(
+        content, old, new,
+        "Keep a fallback filter for direct Suno ServiceInfo lookups",
+    )
+    if "Skipped the failing optional Firebase Analytics registrar in Suno ComponentDiscovery" not in content:
+        raise RuntimeError("Firebase ComponentDiscovery registrar filter missing")
+    if "queryIntentServices(intent, flags, BActivityThread.getUserId())" not in content:
+        raise RuntimeError("Virtual Firebase queryIntentServices routing missing")
     write(path, content)
 
 
