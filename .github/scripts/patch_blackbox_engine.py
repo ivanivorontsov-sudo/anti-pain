@@ -1378,14 +1378,14 @@ def patch_content_provider_identity_routing() -> None:
     delegate = replace_once(
         delegate,
         "bContentProvider = new ContentProviderStub().wrapper(iInterface, BlackBoxCore.getHostPkg());",
-        "bContentProvider = new ContentProviderStub().wrapper(iInterface, getCallerPackageName(), false);",
+        "bContentProvider = new ContentProviderStub().wrapper(iInterface, BlackBoxCore.getHostPkg(), false);",
         "Mark real/external ContentProvider wrappers as host identity",
     )
     delegate = replace_once(
         delegate,
         "BRActivityThreadProviderClientRecordP.get(value)._set_mProvider(new ContentProviderStub().wrapper(iInterface, BlackBoxCore.getHostPkg()));",
         "BRActivityThreadProviderClientRecordP.get(value)._set_mProvider("
-        "new ContentProviderStub().wrapper(iInterface, getCallerPackageName(), isVirtualProvider(providerName)));",
+        "new ContentProviderStub().wrapper(iInterface, getProviderPackageName(providerName), isVirtualProvider(providerName)));",
         "Classify providers discovered in ActivityThread provider map",
     )
     helper_marker = "    public static void clearSettingProvider() {"
@@ -1399,6 +1399,12 @@ def patch_content_provider_identity_routing() -> None:
         ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(
                 authority, 0, BActivityThread.getUserId());
         return providerInfo != null;
+    }
+
+    private static String getProviderPackageName(String authority) {
+        return isVirtualProvider(authority)
+                ? getCallerPackageName()
+                : BlackBoxCore.getHostPkg();
     }
 
 """
