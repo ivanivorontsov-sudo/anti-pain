@@ -1769,6 +1769,445 @@ def patch_agp9_bcore_aidl_list() -> None:
     write(path, content)
 
 
+
+
+def patch_virtual_normal_permission_checks() -> None:
+    pm_path = BASE / "fake/service/IPackageManagerProxy.java"
+    pm = read(pm_path)
+
+    if "import android.content.pm.PermissionInfo;" not in pm:
+        pm = replace_once(
+            pm,
+            "import android.content.pm.PackageManager;\n",
+            "import android.content.pm.PackageManager;\nimport android.content.pm.PermissionInfo;\n",
+            "Import PermissionInfo for normal-permission classification",
+        )
+
+    helper_marker = '    public static final String TAG = "PackageManagerStub";\n'
+    helper = """    public static final String TAG = "PackageManagerStub";
+
+    /**
+     * Resolve only install-time normal permissions from the virtual package
+     * manifest. Dangerous and signature permissions continue through Android's
+     * real permission/AppOps checks; this is not a blanket permission grant.
+     *
+     * @return GRANTED/DENIED for a known virtual package, or null when the
+     *         permission is not a normal permission and should use the normal
+     *         platform path.
+     */
+    public static Integer checkVirtualNormalPermission(String permission, String packageName) {
+        if (permission == null || packageName == null || packageName.length() == 0) {
+            return null;
+        }
+
+        PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(
+                packageName, PackageManager.GET_PERMISSIONS, BActivityThread.getUserId());
+        if (packageInfo == null) {
+            return null;
+        }
+
+        boolean declared = false;
+        if (packageInfo.requestedPermissions != null) {
+            for (String requested : packageInfo.requestedPermissions) {
+                if (permission.equals(requested)) {
+                    declared = true;
+                    break;
+                }
+            }
+        }
+        if (!declared) {
+            return PackageManager.PERMISSION_DENIED;
+        }
+
+        try {
+            PermissionInfo permissionInfo = BlackBoxCore.getContext()
+                    .getPackageManager().getPermissionInfo(permission, 0);
+            int protection = permissionInfo.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE;
+            if (protection == PermissionInfo.PROTECTION_NORMAL) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+        } catch (PackageManager.NameNotFoundException error) {
+            Slog.w(TAG, "Permission is not declared by Android: " + permission, error);
+            return PackageManager.PERMISSION_DENIED;
+        } catch (Throwable error) {
+            Slog.w(TAG, "Could not classify virtual permission " + permission, error);
+        }
+
+        return null;
+    }
+"""
+    if "checkVirtualNormalPermission(String permission, String packageName)" not in pm:
+        pm = replace_once(pm, helper_marker, helper,
+                "Add manifest-scoped virtual normal-permission resolver")
+
+    for hook_marker, hook_label in (
+        ('    @ProxyMethod("checkPermission")\n    public static class SimpleAudioPermissionHook', "checkPermission"),
+        ('    @ProxyMethod("checkSelfPermission")\n    public static class CheckSelfPermission', "checkSelfPermission"),
+    ):
+        start = pm.find(hook_marker)
+        if start < 0:
+            raise RuntimeError("Could not locate IPackageManager " + hook_label + " hook")
+        next_hook = pm.find("\n    @ProxyMethod(", start + len(hook_marker))
+        if next_hook < 0:
+            raise RuntimeError("Could not locate end of IPackageManager " + hook_label + " hook")
+        block = pm[start:next_hook]
+        if "checkVirtualNormalPermission(permission, packageName)" not in block:
+            old_tail = "            return method.invoke(who, args);"
+            if block.count(old_tail) != 1:
+                raise RuntimeError("Unexpected " + hook_label + " hook body")
+            new_tail = """            Integer normalPermission = checkVirtualNormalPermission(permission, packageName);
+            if (normalPermission != null) {
+                return normalPermission;
+            }
+            return method.invoke(who, args);"""
+            block = block.replace(old_tail, new_tail, 1)
+            pm = pm[:start] + block + pm[next_hook:]
+    write(pm_path, pm)
+
+    permission_path = BASE / "fake/service/IPermissionManagerProxy.java"
+    permission = read(permission_path)
+    for import_line, replacement in (
+        (
+            "import android.content.pm.PackageManager;\n",
+            "import android.content.pm.PackageManager;\nimport java.lang.reflect.Method;\n"
+            "import top.niunaijun.blackbox.app.BActivityThread;\n"
+            "import top.niunaijun.blackbox.fake.hook.MethodHook;\n"
+            "import top.niunaijun.blackbox.fake.hook.ProxyMethod;\n",
+        ),
+    ):
+        if "import top.niunaijun.blackbox.fake.hook.ProxyMethod;" not in permission:
+            permission = replace_once(permission, import_line, replacement,
+                    "Import virtual permission hook types")
+
+    if '@ProxyMethod("checkUidPermission")' not in permission:
+        hook = """    @ProxyMethod("checkUidPermission")
+    public static class CheckUidPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length >= 2 && args[0] instanceof String
+                    && args[1] instanceof Integer
+                    && ((Integer) args[1]).intValue() == BActivityThread.getBUid()) {
+                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+                        (String) args[0], BActivityThread.getAppPackageName());
+                if (result != null) {
+                    return result;
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("checkPermission")
+    public static class CheckPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length >= 2 && args[0] instanceof String
+                    && args[1] instanceof String
+                    && ((String) args[1]).equals(BActivityThread.getAppPackageName())) {
+                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+                        (String) args[0], (String) args[1]);
+                if (result != null) {
+                    return result;
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+"""
+        marker = "    @Override\n    public boolean isBadEnv()"
+        permission = replace_once(permission, marker, hook + marker,
+                "Route IPermissionManager normal checks through virtual manifest")
+    write(permission_path, permission)
+
+
+def patch_activity_manager_permission_and_primitive_defaults() -> None:
+    path = BASE / "fake/service/IActivityManagerProxy.java"
+    content = read(path)
+
+    if "import android.os.UserHandle;" not in content:
+        content = replace_once(
+            content,
+            "import android.os.IBinder;\n",
+            "import android.os.IBinder;\nimport android.os.UserHandle;\n",
+            "Import UserHandle for host-user fallback",
+        )
+
+    old_security = """        } catch (SecurityException e) {
+            
+            String methodName = method.getName();
+            Slog.w(TAG, "ActivityManager invoke: SecurityException in " + methodName + ", returning safe default", e);
+            
+            
+            if (methodName.startsWith("set") || methodName.startsWith("update")) {
+                return null; 
+            } else if (methodName.startsWith("get") || methodName.startsWith("query")) {
+                return null; 
+            } else if (methodName.startsWith("start") || methodName.startsWith("bind")) {
+                return false; 
+            } else if (methodName.startsWith("stop") || methodName.startsWith("unbind")) {
+                return true; 
+            } else {
+                return null; 
+            }
+"""
+    new_security = """        } catch (SecurityException e) {
+            Slog.w(TAG, "ActivityManager invoke: SecurityException in "
+                    + method.getName() + ", returning type-safe default", e);
+            if ("getCurrentUserId".equals(method.getName())
+                    && (method.getReturnType() == int.class
+                        || method.getReturnType() == Integer.class)) {
+                return UserHandle.myUserId();
+            }
+            return safeDefaultForReturnType(method.getReturnType());
+"""
+    content = replace_once(content, old_security, new_security,
+            "Return a type-safe value from failed ActivityManager Binder calls")
+
+    helper_marker = "    @ProxyMethod(\"getContentProvider\")"
+    helper = """    private static Object safeDefaultForReturnType(Class<?> returnType) {
+        if (returnType == null || returnType == void.class) return null;
+        if (returnType == boolean.class) return false;
+        if (returnType == byte.class) return (byte) 0;
+        if (returnType == short.class) return (short) 0;
+        if (returnType == int.class) return 0;
+        if (returnType == long.class) return 0L;
+        if (returnType == float.class) return 0.0f;
+        if (returnType == double.class) return 0.0d;
+        if (returnType == char.class) return (char) 0;
+        return null;
+    }
+
+    @ProxyMethod("checkPermission")
+    public static class CheckPermission extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            if (args != null && args.length >= 3 && args[0] instanceof String
+                    && args[2] instanceof Integer
+                    && ((Integer) args[2]).intValue() == BActivityThread.getBUid()) {
+                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+                        (String) args[0], BActivityThread.getAppPackageName());
+                if (result != null) {
+                    return result;
+                }
+            }
+            return method.invoke(who, args);
+        }
+    }
+
+"""
+    if "safeDefaultForReturnType" not in content:
+        content = replace_once(content, helper_marker, helper + helper_marker,
+                "Add virtual Context.checkPermission hook and primitive defaults")
+
+    write(path, content)
+
+
+def patch_provider_mime_argument_routing() -> None:
+    path = BASE / "fake/service/context/providers/ContentProviderStub.java"
+    content = read(path)
+
+    invoke_start = "    @Override\n    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {"
+    invoke_end = "    private Object getSafeDefaultValue(String methodName) {"
+    start = content.find(invoke_start)
+    end = content.find(invoke_end, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate ContentProviderStub.invoke")
+    replacement = """    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        if ("asBinder".equals(method.getName())) {
+            return method.invoke(mBase, args);
+        }
+
+        String methodName = method.getName();
+        if (args != null) {
+            rewriteFirstCallingPackage(args);
+            AttributionSourceUtils.fixAttributionSourceInArgs(args, mVirtualProvider);
+        }
+
+        try {
+            return method.invoke(mBase, args);
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            Throwable cause = error.getCause();
+            if (isUidMismatchError(cause)) {
+                Slog.w(TAG, "UID/permission error in ContentProvider " + methodName
+                        + "; returning a type-safe default", cause);
+                return getSafeDefaultValue(methodName, method.getReturnType());
+            }
+            if (cause != null) {
+                throw cause;
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * In IContentProvider transactions, the first String parameter is the
+     * calling package. Other String parameters can be MIME filters, method
+     * names, SQL selections, or data; never rewrite them.
+     */
+    private void rewriteFirstCallingPackage(Object[] args) {
+        if (mAppPkg == null || args == null) {
+            return;
+        }
+        for (int i = 0; i < args.length; i++) {
+            if (args[i] instanceof String) {
+                args[i] = mAppPkg;
+                return;
+            }
+        }
+    }
+
+"""
+    content = content[:start] + replacement + content[end:]
+
+    old_safe = """        if (returnType == String.class) {
+            return "true"; 
+        } else if (returnType == int.class || returnType == Integer.class) {
+            return 1; 
+        } else if (returnType == long.class || returnType == Long.class) {
+            return 1L; 
+        } else if (returnType == float.class || returnType == Float.class) {
+            return 1.0f; 
+        } else if (returnType == boolean.class || returnType == Boolean.class) {
+            return true; 
+"""
+    new_safe = """        if (returnType == String.class) {
+            return null;
+        } else if (returnType == int.class || returnType == Integer.class) {
+            return 0;
+        } else if (returnType == long.class || returnType == Long.class) {
+            return 0L;
+        } else if (returnType == float.class || returnType == Float.class) {
+            return 0.0f;
+        } else if (returnType == boolean.class || returnType == Boolean.class) {
+            return false;
+"""
+    if old_safe in content:
+        content = replace_once(content, old_safe, new_safe,
+                "Use correct ContentProvider primitive return defaults")
+    if "if (arg instanceof String)" in content:
+        raise RuntimeError("ContentProviderStub still rewrites every String argument")
+    write(path, content)
+
+
+def patch_reuse_loaded_apk_classloader() -> None:
+    path = BASE / "app/BActivityThread.java"
+    content = read(path)
+    start_marker = "    private ClassLoader getClassLoader(android.content.pm.ApplicationInfo appInfo) {"
+    end_marker = "    private Application createApplication(android.content.pm.ApplicationInfo appInfo) {"
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate BActivityThread classloader factory")
+
+    replacement = """    private ClassLoader getClassLoader(android.content.pm.ApplicationInfo appInfo) {
+        // LoadedApk already owns the classloader built from base.apk, split APKs,
+        // and native-library paths. Reuse it instead of opening every DEX again
+        // after makeApplication() returns null.
+        try {
+            Object loadedPackage = getPackageInfo();
+            if (loadedPackage != null) {
+                ClassLoader frameworkClassLoader = BRLoadedApk.get(loadedPackage).getClassLoader();
+                if (frameworkClassLoader != null) {
+                    Slog.d(TAG, "Reusing framework LoadedApk classloader for "
+                            + appInfo.packageName);
+                    return frameworkClassLoader;
+                }
+            }
+        } catch (Throwable error) {
+            Slog.w(TAG, "Could not obtain cached LoadedApk classloader; using fallback", error);
+        }
+
+        try {
+            String sourceDir = appInfo.sourceDir;
+            if (sourceDir != null) {
+                StringBuilder dexPath = new StringBuilder(sourceDir);
+                String[] splits = appInfo.splitSourceDirs;
+                if (splits != null) {
+                    for (String split : splits) {
+                        if (split != null) {
+                            dexPath.append(java.io.File.pathSeparator).append(split);
+                        }
+                    }
+                }
+                Slog.w(TAG, "LoadedApk classloader unavailable; constructing one fallback PathClassLoader for "
+                        + appInfo.packageName);
+                return new dalvik.system.PathClassLoader(dexPath.toString(),
+                        appInfo.nativeLibraryDir, ClassLoader.getSystemClassLoader());
+            }
+            return ClassLoader.getSystemClassLoader();
+        } catch (Throwable error) {
+            Slog.e(TAG, "Could not construct fallback classloader for " + appInfo.packageName, error);
+            return ClassLoader.getSystemClassLoader();
+        }
+    }
+
+"""
+    content = content[:start] + replacement + content[end:]
+    if "BRLoadedApk.get(loadedPackage).getClassLoader()" not in content:
+        raise RuntimeError("Fallback Application does not reuse LoadedApk classloader")
+    write(path, content)
+
+
+def patch_package_installer_sessions_proxy() -> None:
+    path = BASE / "fake/service/IPackageManagerProxy.java"
+    content = read(path)
+    if '@ProxyMethod("getPackageInstaller")' in content:
+        raise RuntimeError("PackageInstaller wrapper hook already exists; review before patching")
+
+    hook = """    @ProxyMethod("getPackageInstaller")
+    public static class GetPackageInstaller extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            final Object installer = method.invoke(who, args);
+            if (!(installer instanceof android.os.IInterface)) {
+                return installer;
+            }
+
+            Class<?>[] interfaces = MethodParameterUtils.getAllInterface(installer.getClass());
+            if (interfaces == null || interfaces.length == 0) {
+                Slog.w(TAG, "PackageInstaller interface could not be proxied");
+                return installer;
+            }
+
+            return java.lang.reflect.Proxy.newProxyInstance(
+                    installer.getClass().getClassLoader(),
+                    interfaces,
+                    (proxy, targetMethod, targetArgs) -> {
+                        if ("getMySessions".equals(targetMethod.getName())) {
+                            Slog.d(TAG, "Returning an empty virtual PackageInstaller session list");
+                            if (ParceledListSliceCompat.isReturnParceledListSlice(targetMethod)) {
+                                return ParceledListSliceCompat.create(
+                                        java.util.Collections.emptyList());
+                            }
+                            if (java.util.List.class.isAssignableFrom(targetMethod.getReturnType())) {
+                                return java.util.Collections.emptyList();
+                            }
+                        }
+
+                        if (targetMethod.getDeclaringClass() == Object.class) {
+                            return targetMethod.invoke(installer, targetArgs);
+                        }
+                        try {
+                            return targetMethod.invoke(installer, targetArgs);
+                        } catch (java.lang.reflect.InvocationTargetException error) {
+                            if (error.getCause() != null) {
+                                throw error.getCause();
+                            }
+                            throw error;
+                        }
+                    });
+        }
+    }
+
+"""
+    marker = '    @ProxyMethod("getPackageUid")'
+    content = replace_once(content, marker, hook + marker,
+            "Isolate PackageInstaller.getMySessions from host package sessions")
+    write(path, content)
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -1787,6 +2226,11 @@ def main() -> int:
         patch_virtual_account_authenticator_binding()
         patch_android16_attribution_source_state()
         patch_legacy_binder_shims()
+        patch_virtual_normal_permission_checks()
+        patch_activity_manager_permission_and_primitive_defaults()
+        patch_provider_mime_argument_routing()
+        patch_reuse_loaded_apk_classloader()
+        patch_package_installer_sessions_proxy()
         patch_google_system_account_manager_bridge()
         patch_virtual_account_get_all()
         patch_install_component_index_refresh()
