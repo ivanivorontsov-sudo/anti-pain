@@ -483,10 +483,7 @@ def patch_application_context_attachment() -> None:
         }
 
         try {
-            Method attachBaseContext = ContextWrapper.class.getDeclaredMethod(
-                    "attachBaseContext", Context.class);
-            attachBaseContext.setAccessible(true);
-            attachBaseContext.invoke(application, packageContext);
+            attachApplicationBaseContext(application, packageContext);
         } catch (Exception error) {
             throw new IllegalStateException(
                     "Could not attach the base context to " + appInfo.className, error);
@@ -497,6 +494,25 @@ def patch_application_context_attachment() -> None:
                     "Application base context is still null for " + appInfo.className);
         }
         Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);
+    }
+
+    private void attachApplicationBaseContext(Application application, Context packageContext) throws Exception {
+        Class<?> current = application.getClass();
+        while (current != null && ContextWrapper.class.isAssignableFrom(current)) {
+            try {
+                Method attachBaseContext = current.getDeclaredMethod(
+                        "attachBaseContext", Context.class);
+                attachBaseContext.setAccessible(true);
+                attachBaseContext.invoke(application, packageContext);
+                return;
+            } catch (NoSuchMethodException ignored) {
+                // Check the next superclass; preserve an app's own override
+                // when it supplies custom attachBaseContext initialization.
+                current = current.getSuperclass();
+            }
+        }
+        throw new NoSuchMethodException(
+                "No attachBaseContext(Context) method found for " + application.getClass().getName());
     }
 
 """
@@ -514,10 +530,7 @@ def patch_application_context_attachment() -> None:
                     attachBaseContext.setAccessible(true);
                     attachBaseContext.invoke(app, packageContext);
                     Slog.d(TAG, "Successfully attached base context to minimal application for " + packageName);"""
-    new_minimal_attach = """                    Method attachBaseContext = ContextWrapper.class.getDeclaredMethod(
-                            "attachBaseContext", Context.class);
-                    attachBaseContext.setAccessible(true);
-                    attachBaseContext.invoke(app, packageContext);
+    new_minimal_attach = """                    attachApplicationBaseContext(app, packageContext);
                     if (app.getBaseContext() == null) {
                         throw new IllegalStateException("Minimal Application base context is still null");
                     }
