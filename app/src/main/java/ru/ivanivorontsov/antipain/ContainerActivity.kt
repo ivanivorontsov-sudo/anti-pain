@@ -5,6 +5,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -388,11 +389,13 @@ class ContainerActivity : AppCompatActivity() {
         val passwordInput = EditText(this).apply {
             hint = getString(R.string.container_backup_password_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
             setSingleLine(true)
         }
         val confirmInput = EditText(this).apply {
             hint = getString(R.string.container_backup_password_confirm)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
             setSingleLine(true)
         }
         val fields = LinearLayout(this).apply {
@@ -430,6 +433,7 @@ class ContainerActivity : AppCompatActivity() {
         val passwordInput = EditText(this).apply {
             hint = getString(R.string.container_backup_password_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
             setSingleLine(true)
         }
         val dialog = MaterialAlertDialogBuilder(this)
