@@ -148,7 +148,14 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#release/}"
-          APK="app/build/outputs/apk/release/CloneStudio-$VERSION-release.apk"
+          APK_DIR="app/build/outputs/apk/release"
+          mapfile -t APK_FILES < <(find "$APK_DIR" -maxdepth 1 -type f -name '*-release.apk' -print)
+          if [[ "${#APK_FILES[@]}" -ne 1 ]]; then
+            echo "Expected exactly one release APK in $APK_DIR; found ${#APK_FILES[@]}."
+            printf '%s\n' "${APK_FILES[@]}"
+            exit 1
+          fi
+          APK="${APK_FILES[0]}"
           python3 .github/scripts/validate_release_metadata.py --version "$VERSION" --apk "$APK"
 
       - name: Upload APK for release
