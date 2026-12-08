@@ -24,11 +24,8 @@ KEEP = {
     "android.permission.VIBRATE",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.POST_NOTIFICATIONS",
-    # Google account and synchronisation services used by GmsCore.
-    "android.permission.GET_ACCOUNTS",
-    "android.permission.MANAGE_ACCOUNTS",
-    "android.permission.USE_CREDENTIALS",
-    "android.permission.AUTHENTICATE_ACCOUNTS",
+    # Google account requests are routed through Android AccountManagerService;
+    # do not request legacy account-management or credential permissions.
     "android.permission.READ_SYNC_SETTINGS",
     "android.permission.WRITE_SYNC_SETTINGS",
     "android.permission.READ_SYNC_STATS",
