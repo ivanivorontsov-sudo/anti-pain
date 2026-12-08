@@ -328,7 +328,7 @@
     <string name="container_backup_import_failed">Файл повреждён или имеет неподдерживаемый формат.</string>
     <string name="container_backup_invalid_password">Неверный пароль или файл повреждён.</string>
     <string name="container_backup_preview_title">Проверь восстановление</string>
-    <string name="container_backup_preview">Пространств: %1$d\nПриложений в списке: %2$d\nДоступно на этом телефоне: %3$d\nНе найдено на этом телефоне: %4$d\nПространств с комплектом Google: %5$d\n\nОсновное пространство будет дополнено отсутствующими приложениями. Для каждого дополнительного пространства будет создано новое. Существующие пространства не удаляются.</string>
+    <string name="container_backup_preview">Пространств: %1$d\nПриложений в списке: %2$d\nДоступно на этом телефоне: %3$d\nНе найдено на этом телефоне: %4$d\nПространств с подключённым сервисным комплектом: %5$d\n\nОсновное пространство будет дополнено отсутствующими приложениями. Для каждого дополнительного пространства будет создано новое. Существующие пространства не удаляются.</string>
     <string name="container_backup_restore_action">Начать восстановление</string>
     <string name="container_backup_restore_started">Восстанавливаем пространства и приложения…</string>
     <string name="container_backup_restore_done_title">Восстановление завершено</string>
