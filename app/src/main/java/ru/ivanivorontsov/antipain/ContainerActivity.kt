@@ -43,6 +43,8 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var profileBar: LinearLayout
     private lateinit var appsHost: LinearLayout
+    private lateinit var searchInput: EditText
+    private var allVirtualApps: List<VirtualApp> = emptyList()
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
     private lateinit var googleServicesButton: MaterialButton
@@ -75,90 +77,152 @@ class ContainerActivity : AppCompatActivity() {
     }
 
     private fun buildScreen() {
+        val root = android.widget.FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.rgb(239, 242, 255))
+        }
         val scroll = ScrollView(this).apply {
-            setBackgroundResource(R.drawable.bg_wave)
             clipToPadding = false
+            setPadding(0, 0, 0, dp(96))
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(28))
+            setPadding(dp(20), dp(18), dp(20), dp(24))
         }
 
-        column.addView(TextView(this).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
             setTextAppearance(R.style.Text_AntiPainClone_BrandTitle)
-            text = getString(R.string.container_title)
-        }, matchWidth())
+            text = getString(R.string.container_main_space)
+            setTextColor(android.graphics.Color.rgb(35, 40, 58))
+            setOnClickListener { showSpaceMenu(this) }
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, dp(52), 1f))
+        val spaceArrow = TextView(this).apply {
+            text = "⌄"
+            textSize = 25f
+            setTextColor(android.graphics.Color.rgb(35, 40, 58))
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(12), 0)
+            setOnClickListener { showSpaceMenu(this) }
+        }
+        header.addView(spaceArrow)
+        val menuButton = TextView(this).apply {
+            text = "⋮"
+            textSize = 28f
+            setTextColor(android.graphics.Color.rgb(35, 40, 58))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(4), 0)
+            setOnClickListener { showMainMenu(this) }
+        }
+        header.addView(menuButton, LinearLayout.LayoutParams(dp(48), dp(52)))
+        column.addView(header, matchWidth())
 
-        column.addView(TextView(this).apply {
-            setTextAppearance(R.style.Text_AntiPainClone_Detail)
-            text = getString(R.string.container_intro)
-            setPadding(0, dp(8), 0, dp(14))
-        }, matchWidth())
+        searchInput = EditText(this).apply {
+            hint = getString(R.string.container_search_apps)
+            singleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT
+            textSize = 15f
+            setPadding(dp(16), 0, dp(16), 0)
+            setBackgroundResource(R.drawable.bg_search)
+            setTextColor(android.graphics.Color.rgb(35, 40, 58))
+            setHintTextColor(android.graphics.Color.GRAY)
+            doAfterTextChanged { renderApps(allVirtualApps) }
+        }
+        column.addView(searchInput, matchWidth(top = 12))
 
         statusText = TextView(this).apply {
-            setTextAppearance(R.style.Text_AntiPainClone_Body)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            setBackgroundResource(R.drawable.bg_card)
+            setTextAppearance(R.style.Text_AntiPainClone_Caption)
+            setPadding(dp(4), dp(8), dp(4), dp(4))
+            visibility = View.GONE
         }
         column.addView(statusText, matchWidth())
 
-        column.addView(TextView(this).apply {
-            setTextAppearance(R.style.Text_AntiPainClone_SectionTitle)
-            text = getString(R.string.container_spaces_heading)
-            setPadding(0, dp(18), 0, dp(6))
-        }, matchWidth())
-
-        val profileScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-        }
         profileBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
         }
-        profileScroll.addView(profileBar)
-        column.addView(profileScroll, matchWidth())
-
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        addAppsButton = actionButton(R.string.container_add_apps).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f).apply {
-                marginEnd = dp(8)
-            }
-            setOnClickListener { chooseApps() }
-        }
-        newSpaceButton = actionButton(R.string.container_create_space).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
-            setOnClickListener { createSpace() }
-        }
-        actions.addView(addAppsButton)
-        actions.addView(newSpaceButton)
-        column.addView(actions, matchWidth(top = 12))
-
-        googleServicesButton = actionButton(R.string.container_google_services).apply {
-            setOnClickListener { connectGoogleServices() }
-        }
-        column.addView(googleServicesButton, matchWidth(top = 8))
-
-        column.addView(TextView(this).apply {
-            setTextAppearance(R.style.Text_AntiPainClone_Caption)
-            text = getString(R.string.container_native_hint)
-            setPadding(0, dp(12), 0, dp(12))
-        }, matchWidth())
+        column.addView(profileBar, matchWidth())
 
         appsHost = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        column.addView(appsHost, matchWidth())
+        column.addView(appsHost, matchWidth(top = 18))
 
-        column.addView(actionButton(R.string.action_close).apply {
-            setOnClickListener { finish() }
-        }, matchWidth(top = 18))
+        googleServicesButton = actionButton(R.string.container_google_services).apply {
+            visibility = View.GONE
+            setOnClickListener { connectGoogleServices() }
+        }
+        addAppsButton = actionButton(R.string.container_add_apps).apply {
+            visibility = View.GONE
+            setOnClickListener { chooseApps() }
+        }
+        newSpaceButton = actionButton(R.string.container_create_space).apply {
+            visibility = View.GONE
+            setOnClickListener { createSpace() }
+        }
 
         scroll.addView(column)
-        setContentView(scroll)
+        root.addView(scroll, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+        val fab = com.google.android.material.floatingactionbutton.FloatingActionButton(this).apply {
+            setImageResource(android.R.drawable.ic_input_add)
+            contentDescription = getString(R.string.container_add_apps)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                android.graphics.Color.rgb(72, 112, 238),
+            )
+            imageTintList = android.content.res.ColorStateList.valueOf(android.graphics.Color.WHITE)
+            setOnClickListener { chooseApps() }
+        }
+        val fabParams = android.widget.FrameLayout.LayoutParams(dp(64), dp(64), Gravity.BOTTOM or Gravity.END)
+        fabParams.setMargins(0, 0, dp(24), dp(24))
+        root.addView(fab, fabParams)
+        setContentView(root)
+    }
+
+    private fun showSpaceMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            profileIds.forEach { id ->
+                val label = if (id == 0) getString(R.string.container_main_space)
+                    else getString(R.string.container_space_number, id + 1)
+                menu.add(0, 1000 + id, id, if (id == activeProfile) "✓ $label" else label)
+            }
+            menu.add(1, 2000, 100, getString(R.string.container_create_space))
+            profileIds.filter { it != 0 }.forEach { id ->
+                menu.add(2, 3000 + id, 200 + id, getString(R.string.container_delete_space) +
+                    " · " + getString(R.string.container_space_number, id + 1))
+            }
+            setOnMenuItemClickListener { item ->
+                when {
+                    item.groupId == 0 -> { activeProfile = item.itemId - 1000; refreshScreen(); true }
+                    item.itemId == 2000 -> { createSpace(); true }
+                    item.groupId == 2 -> { confirmDeleteSpace(item.itemId - 3000); true }
+                    else -> false
+                }
+            }
+            show()
+        }
+    }
+
+    private fun showMainMenu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, getString(R.string.container_google_services))
+            menu.add(0, 2, 1, getString(R.string.container_create_space))
+            menu.add(0, 3, 2, getString(R.string.container_add_apps))
+            setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    1 -> connectGoogleServices()
+                    2 -> createSpace()
+                    3 -> chooseApps()
+                }
+                true
+            }
+            show()
+        }
     }
 
     private fun refreshScreen() {
@@ -269,100 +333,81 @@ class ContainerActivity : AppCompatActivity() {
     )
 
     private fun renderProfiles() {
+        // The active profile is presented as a compact Space selector in the header.
+        // Keep profileBar available for compatibility with the existing state flow.
         profileBar.removeAllViews()
-        profileIds.forEach { id ->
-            val selected = id == activeProfile
-            val button = actionButton(R.string.container_main_space).apply {
-                text = if (id == 0) {
-                    getString(R.string.container_main_space)
-                } else {
-                    getString(R.string.container_space_number, id + 1)
-                }
-                isSelected = selected
-                alpha = if (selected) 1f else 0.72f
-                setOnClickListener {
-                    if (activeProfile != id) {
-                        activeProfile = id
-                        refreshScreen()
-                    }
-                }
-            }
-            profileBar.addView(
-                button,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(42),
-                ).apply { marginEnd = dp(4) },
-            )
-            if (id != 0) {
-                profileBar.addView(smallAction(R.string.container_delete_space).apply {
-                    contentDescription = getString(
-                        R.string.container_delete_space_body,
-                        getString(R.string.container_space_number, id + 1),
-                    )
-                    setOnClickListener { confirmDeleteSpace(id) }
-                }, LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    dp(42),
-                ).apply { marginEnd = dp(8) })
-            }
-        }
     }
 
     private fun renderApps(apps: List<VirtualApp>) {
+        allVirtualApps = apps
         appsHost.removeAllViews()
-        if (apps.isEmpty()) {
+        val query = if (::searchInput.isInitialized) searchInput.text?.toString()?.trim().orEmpty() else ""
+        val filtered = apps.filter {
+            query.isEmpty() || it.label.contains(query, true) || it.packageName.contains(query, true)
+        }
+        if (filtered.isEmpty()) {
             appsHost.addView(TextView(this).apply {
                 setTextAppearance(R.style.Text_AntiPainClone_Detail)
-                text = getString(R.string.container_no_apps)
-                setPadding(0, dp(16), 0, dp(16))
-            })
+                text = if (apps.isEmpty()) getString(R.string.container_no_apps)
+                    else getString(R.string.empty_apps)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(42), 0, dp(42))
+            }, matchWidth())
             return
         }
-        apps.forEach { app ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(8), dp(6), dp(8))
-                setBackgroundResource(R.drawable.bg_card_ripple)
-                if (app.launchable) {
-                    setOnClickListener { launchApp(app.packageName) }
+
+        val screenWidth = resources.displayMetrics.widthPixels - dp(40)
+        val columns = if (screenWidth >= dp(520)) 4 else 3
+        var row: LinearLayout? = null
+        filtered.forEachIndexed { index, app ->
+            if (index % columns == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.TOP
                 }
+                appsHost.addView(row, matchWidth(top = if (index == 0) 0 else 10))
+            }
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(10), dp(6), dp(8))
+                setBackgroundResource(R.drawable.bg_card_ripple)
                 isClickable = app.launchable
                 isFocusable = app.launchable
+                if (app.launchable) setOnClickListener { launchApp(app.packageName) }
+                setOnLongClickListener {
+                    showAppMenu(this, app)
+                    true
+                }
             }
-            row.addView(ImageView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            tile.addView(ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(58), dp(58))
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = app.label
                 setImageDrawable(app.icon ?: packageManager.defaultActivityIcon)
             })
-
-            row.addView(TextView(this).apply {
+            tile.addView(TextView(this).apply {
                 setTextAppearance(R.style.Text_AntiPainClone_ItemTitle)
                 text = app.label
-                maxLines = 2
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(10)
-                    marginEnd = dp(6)
-                }
-            })
-
-            if (app.launchable) {
-                row.addView(smallAction(R.string.container_launch).apply {
-                    setOnClickListener { launchApp(app.packageName) }
-                })
-            } else {
-                row.addView(TextView(this).apply {
-                    setTextAppearance(R.style.Text_AntiPainClone_Caption)
-                    text = getString(R.string.container_background_component)
-                    setPadding(dp(6), 0, dp(6), 0)
-                })
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                textSize = 12f
+                setPadding(0, dp(7), 0, 0)
+            }, matchWidth())
+            if (!app.launchable) {
+                tile.alpha = 0.55f
             }
-            row.addView(smallAction(R.string.container_more).apply {
-                setOnClickListener { showAppMenu(this, app) }
-            })
-            appsHost.addView(row, matchWidth(top = 8))
+            val params = LinearLayout.LayoutParams(0, dp(112), 1f).apply {
+                marginEnd = if ((index + 1) % columns == 0) 0 else dp(10)
+            }
+            row?.addView(tile, params)
+        }
+        val remainder = filtered.size % columns
+        if (remainder != 0) {
+            repeat(columns - remainder) {
+                row?.addView(View(this), LinearLayout.LayoutParams(0, dp(112), 1f))
+            }
         }
     }
 
