@@ -1477,6 +1477,80 @@ def patch_content_provider_identity_routing() -> None:
     write(activity_path, activity)
 
 
+def patch_legacy_binder_shims() -> None:
+    hook_path = BASE / "fake/hook/HookManager.java"
+    hooks = read(hook_path)
+
+    # These two upstream shims are not safe to install on modern Android:
+    # IXiaomiAttributionSourceProxy bypasses UID enforcement and rewrites
+    # attribution identity globally; IFingerprintManagerProxy binds the
+    # fingerprint service using the graphics-stats AIDL interface.
+    for import_line, injector_line, label in (
+        (
+            "import top.niunaijun.blackbox.fake.service.IXiaomiAttributionSourceProxy;\\n",
+            "        addInjector(new IXiaomiAttributionSourceProxy());\\n",
+            "Disable the global Xiaomi AttributionSource bypass",
+        ),
+        (
+            "import top.niunaijun.blackbox.fake.service.IFingerprintManagerProxy;\\n",
+            "                addInjector(new IFingerprintManagerProxy());\\n",
+            "Disable the mismatched legacy fingerprint Binder shim",
+        ),
+    ):
+        hooks = replace_once(hooks, import_line, "", label + " import")
+        hooks = replace_once(hooks, injector_line, "", label + " registration")
+
+    if "new IXiaomiAttributionSourceProxy()" in hooks or "new IFingerprintManagerProxy()" in hooks:
+        raise RuntimeError("An unsafe legacy Binder shim remains registered")
+    write(hook_path, hooks)
+
+    xiaomi_path = BASE / "fake/service/IXiaomiAttributionSourceProxy.java"
+    xiaomi = read(xiaomi_path)
+    if "createSafeAttributionSource()" not in xiaomi or "fixAttributionSourceUid(" not in xiaomi:
+        raise RuntimeError("Unexpected upstream Xiaomi AttributionSource shim source")
+    xiaomi_stub = """package top.niunaijun.blackbox.fake.service;
+
+import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
+
+/**
+ * Disabled upstream compatibility shim.
+ *
+ * The original implementation globally rewrote AttributionSource objects and
+ * bypassed enforceCallingUid/enforceCallingUidAndPid. Provider-aware identity
+ * handling is implemented by AttributionSourceUtils and ContentProviderStub.
+ */
+public final class IXiaomiAttributionSourceProxy extends ClassInvocationStub {
+    public IXiaomiAttributionSourceProxy() {
+        super();
+    }
+
+    @Override
+    protected Object getWho() {
+        return null;
+    }
+
+    @Override
+    protected void inject(Object base, Object proxy) {
+        // Intentionally disabled.
+    }
+
+    @Override
+    public boolean isBadEnv() {
+        return false;
+    }
+}
+"""
+    write(xiaomi_path, xiaomi_stub)
+
+    fingerprint_path = BASE / "fake/service/IFingerprintManagerProxy.java"
+    fingerprint = read(fingerprint_path)
+    old_constant = "Context.FINGERPRINT_SERVICE"
+    if fingerprint.count(old_constant) != 3:
+        raise RuntimeError("Fingerprint service shim no longer has the reviewed three constant references")
+    fingerprint = fingerprint.replace(old_constant, '"fingerprint"')
+    write(fingerprint_path, fingerprint)
+
+
 def patch_google_system_account_manager_bridge() -> None:
     path = BASE / "fake/service/IAccountManagerProxy.java"
     content = read(path)
@@ -1712,6 +1786,7 @@ def main() -> int:
         patch_virtual_provider_installation()
         patch_virtual_account_authenticator_binding()
         patch_android16_attribution_source_state()
+        patch_legacy_binder_shims()
         patch_google_system_account_manager_bridge()
         patch_virtual_account_get_all()
         patch_install_component_index_refresh()
