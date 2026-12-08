@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.6.0 • безопасный запуск системных компонентов</string>
+    <string name="settings_about_desc">v1.7.0 • резервные копии пространств</string>
     <string name="settings_dark_only">Клонатор использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
