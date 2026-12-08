@@ -1676,6 +1676,25 @@ def patch_broadcast_user_routing() -> None:
 
 
 
+def patch_agp9_bcore_aidl_list() -> None:
+    path = Path("vendor/MaxCloner/Bcore/build.gradle")
+    content = read(path)
+    entries = (
+        "android/app/IServiceConnection.aidl",
+        "android/accounts/IAccountManagerResponse.aidl",
+    )
+    for entry in entries:
+        old = '            aidlPackagedList "' + entry + '"'
+        new = '            aidlPackagedList.add("' + entry + '")'
+        content = replace_once(
+            content, old, new,
+            "Migrate Bcore AIDL packaged-list declaration for AGP 9",
+        )
+    if 'aidlPackagedList "' in content:
+        raise RuntimeError("Legacy aidlPackagedList method calls remain in Bcore")
+    write(path, content)
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -1698,6 +1717,7 @@ def main() -> int:
         patch_install_component_index_refresh()
         patch_android16_hidden_api_bypass_bootstrap()
         patch_broadcast_user_routing()
+        patch_agp9_bcore_aidl_list()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
             "virtual Google providers and authentic package metadata, declared "
