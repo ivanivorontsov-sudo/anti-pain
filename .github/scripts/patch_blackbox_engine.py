@@ -1925,14 +1925,6 @@ def patch_activity_manager_permission_and_primitive_defaults() -> None:
     path = BASE / "fake/service/IActivityManagerProxy.java"
     content = read(path)
 
-    if "import android.os.UserHandle;" not in content:
-        content = replace_once(
-            content,
-            "import android.os.IBinder;\n",
-            "import android.os.IBinder;\nimport android.os.UserHandle;\n",
-            "Import UserHandle for host-user fallback",
-        )
-
     old_security = """        } catch (SecurityException e) {
             
             String methodName = method.getName();
@@ -1957,7 +1949,7 @@ def patch_activity_manager_permission_and_primitive_defaults() -> None:
             if ("getCurrentUserId".equals(method.getName())
                     && (method.getReturnType() == int.class
                         || method.getReturnType() == Integer.class)) {
-                return UserHandle.myUserId();
+                return BlackBoxCore.getHostUserId();
             }
             return safeDefaultForReturnType(method.getReturnType());
 """
@@ -1996,7 +1988,7 @@ def patch_activity_manager_permission_and_primitive_defaults() -> None:
     }
 
 """
-    if "safeDefaultForReturnType" not in content:
+    if "private static Object safeDefaultForReturnType(Class<?> returnType)" not in content:
         content = replace_once(content, helper_marker, helper + helper_marker,
                 "Add virtual Context.checkPermission hook and primitive defaults")
 
