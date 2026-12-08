@@ -52,7 +52,7 @@ def source_metadata(version: str) -> tuple[str, int, str]:
 
 
 def validate_apk(apk_path: Path, version: str, application_id: str, version_code: int) -> None:
-    expected_name = f"CloneStudio-{version}-release.apk"
+    expected_name = f"CloneStudio-v{version}-release.apk"
     if apk_path.name != expected_name:
         raise RuntimeError(f"Expected APK asset {expected_name}, got {apk_path.name}")
     if not apk_path.is_file() or apk_path.stat().st_size == 0:
