@@ -567,7 +567,7 @@ def patch_application_context_attachment() -> None:
             // Android 16 ContextImpl.getApplicationContext() returns
             // LoadedApk.getApplication(). The manual Application fallback above
             // must publish the same instance into LoadedApk before any provider
-            // (including FirebaseInitProvider) is installed.
+            // The Application is registered before virtual providers are installed.
             BRLoadedApk.get(loadedApk)._set_mApplication(application);
             if (BRLoadedApk.get(loadedApk).mApplication() != application) {
                 throw new IllegalStateException(
