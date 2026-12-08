@@ -1289,8 +1289,8 @@ def patch_content_provider_stub_identity() -> None:
     content = read(path)
     content = replace_once(
         content,
-        "    private String mAppPkg;\\n",
-        "    private String mAppPkg;\\n    private boolean mVirtualProvider;\\n",
+        "    private String mAppPkg;\n",
+        "    private String mAppPkg;\n    private boolean mVirtualProvider;\n",
         "Track virtual versus host ContentProvider identity",
     )
     old_wrapper = """    public IInterface wrapper(final IInterface contentProviderProxy, final String appPkg) {
@@ -1323,7 +1323,7 @@ def patch_content_provider_stub_identity() -> None:
     )
 
     start_marker = "    private void fixAttributionSourceUid(Object attributionSource) {"
-    end_marker = "\\n    @Override\\n    public boolean isBadEnv()"
+    end_marker = "\n    @Override\n    public boolean isBadEnv()"
     start = content.find(start_marker)
     end = content.find(end_marker, start)
     if start < 0 or end < 0:
@@ -1345,18 +1345,18 @@ def patch_content_provider_identity_routing() -> None:
         old,
         "// Identity normalization is handled by ContentProviderStub with destination context.",
     )
-    content = content.replace("import top.niunaijun.blackbox.utils.AttributionSourceUtils;\\n", "")
+    content = content.replace("import top.niunaijun.blackbox.utils.AttributionSourceUtils;\n", "")
     write(path, content)
 
     delegate_path = BASE / "fake/delegate/ContentProviderDelegate.java"
     delegate = read(delegate_path)
-    if "import top.niunaijun.blackbox.app.BActivityThread;\\n" not in delegate:
+    if "import top.niunaijun.blackbox.app.BActivityThread;\n" not in delegate:
         delegate = replace_once(
             delegate,
-            "import top.niunaijun.blackbox.BlackBoxCore;\\n",
-            "import top.niunaijun.blackbox.BlackBoxCore;\\n"
-            "import top.niunaijun.blackbox.app.BActivityThread;\\n"
-            "import android.content.pm.ProviderInfo;\\n",
+            "import top.niunaijun.blackbox.BlackBoxCore;\n",
+            "import top.niunaijun.blackbox.BlackBoxCore;\n"
+            "import top.niunaijun.blackbox.app.BActivityThread;\n"
+            "import android.content.pm.ProviderInfo;\n",
             "Import provider ownership metadata",
         )
     delegate = replace_once(
