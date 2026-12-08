@@ -574,6 +574,10 @@ class ContainerActivity : AppCompatActivity() {
             val summary = try {
                 withContext(Dispatchers.IO) {
                     val core = BlackBoxCore.get()
+                    val occupiedIds = core.getUsers()
+                        .map { it.id }
+                        .filter { it >= 0 }
+                        .toMutableSet()
                     var createdSpaces = 0
                     var installedApps = 0
                     var alreadyInstalledApps = 0
@@ -587,13 +591,19 @@ class ContainerActivity : AppCompatActivity() {
                         val targetId = if (profile.sourceProfileId == 0) {
                             0
                         } else {
-                            val nextId = (core.getUsers().map { it.id }.filter { it >= 0 }.maxOrNull() ?: -1) + 1
-                            val user = runCatching { core.createUser(nextId) }.getOrNull()
+                            val preferredId = profile.sourceProfileId
+                            val targetId = if (preferredId > 0 && preferredId !in occupiedIds) {
+                                preferredId
+                            } else {
+                                (occupiedIds.maxOrNull() ?: 0) + 1
+                            }
+                            val user = runCatching { core.createUser(targetId) }.getOrNull()
                             if (user == null || user.id < 0) {
                                 failedSpaces++
                                 failedApps += profile.packages.size
                                 return@forEach
                             }
+                            occupiedIds.add(user.id)
                             createdSpaces++
                             user.id
                         }
