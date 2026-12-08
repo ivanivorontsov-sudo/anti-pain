@@ -1017,7 +1017,8 @@ public final class AttributionSourceUtils {
             uid = BlackBoxCore.getHostUid();
             packageName = BlackBoxCore.getHostPkg();
         }
-        return buildAttributionSource(uid, packageName, attributionTag, next, null);
+        return buildAttributionSource(
+                uid, packageName, attributionTag, copyAttributionSourceChain(next, 0), null);
     }
 
     public static Object createAttributionSource(int uid, String packageName, String attributionTag) {
@@ -1033,7 +1034,7 @@ public final class AttributionSourceUtils {
         }
 
         String tag = stringValue(invokeNoArgs(source, "getAttributionTag"));
-        Object next = invokeNoArgs(source, "getNext");
+        Object next = copyAttributionSourceChain(invokeNoArgs(source, "getNext"), 0);
         return buildAttributionSource(uid, packageName, tag, next, source);
     }
 
@@ -1160,6 +1161,21 @@ public final class AttributionSourceUtils {
 
     private static String stringValue(Object value) {
         return value instanceof String ? (String) value : null;
+    }
+
+    private static Object copyAttributionSourceChain(Object next, int depth) {
+        if (next == null || depth >= 32) return next;
+
+        Object uidValue = invokeNoArgs(next, "getUid");
+        Object packageValue = invokeNoArgs(next, "getPackageName");
+        if (!(uidValue instanceof Integer) || !(packageValue instanceof String)) {
+            return next;
+        }
+
+        Object copiedNext = copyAttributionSourceChain(invokeNoArgs(next, "getNext"), depth + 1);
+        String tag = stringValue(invokeNoArgs(next, "getAttributionTag"));
+        return buildAttributionSource(
+                ((Integer) uidValue).intValue(), (String) packageValue, tag, copiedNext, next);
     }
 
     private static int currentVirtualUid() {
@@ -1474,6 +1490,31 @@ def patch_google_system_account_manager_bridge() -> None:
     if any(fragment in content for fragment in forbidden):
         raise RuntimeError("A system AccountManager bridge would split virtual Google accounts")
     # Keep upstream per-method hooks: they all dispatch to BAccountManagerService.
+    if '@ProxyMethod("getAccounts")' not in content:
+        get_accounts_hook = """    @ProxyMethod("getAccounts")
+    public static class getAccounts extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return BAccountManager.get().getAccountsAsUser((String) args[0]);
+        }
+    }
+
+"""
+        marker = '    @ProxyMethod("getAccountsForPackage")'
+        content = replace_once(
+            content, marker, get_accounts_hook + marker,
+            "Route IAccountManager.getAccounts through the virtual account service",
+        )
+    required_hooks = (
+        '@ProxyMethod("getAccounts")',
+        '@ProxyMethod("getAccountsAsUser")',
+        '@ProxyMethod("getAccountsByTypeForPackage")',
+        '@ProxyMethod("getAuthenticatorTypes")',
+        '@ProxyMethod("addAccount")',
+        '@ProxyMethod("registerAccountListener")',
+    )
+    if any(hook not in content for hook in required_hooks):
+        raise RuntimeError("A required virtual AccountManager hook is missing")
     write(path, content)
 
 

@@ -66,10 +66,10 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK 36
+      - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 ndk;29.0.13846066"
+          packages: "platform-tools platforms;android-35 platforms;android-36 platforms;android-37 build-tools;35.0.0 build-tools;36.0.0 ndk;29.0.13846066"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6

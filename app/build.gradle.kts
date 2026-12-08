@@ -25,7 +25,7 @@ val hasReleaseSigning = releaseSigningFromFile || releaseSigningFromEnv
 
 android {
     namespace = "ru.ivanivorontsov.antipain"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "ru.ivanivorontsov.antipain.realme15.v185"
