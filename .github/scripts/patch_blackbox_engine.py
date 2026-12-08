@@ -899,14 +899,57 @@ def patch_android16_attribution_source_state() -> None:
     path = BASE / "utils/AttributionSourceUtils.java"
     content = read(path)
 
-    start_marker = "    public static void fixAttributionSourceUid(Object attributionSource) {"
+    start_marker = "    public static void fixAttributionSourceInArgs(Object[] args) {"
     end_marker = "\n    public static void fixAttributionSourceInBundle(Object bundle) {"
     start = content.find(start_marker)
     end = content.find(end_marker, start)
     if start < 0 or end < 0:
-        raise RuntimeError("Could not locate AttributionSource UID compatibility helper")
+        raise RuntimeError("Could not locate AttributionSource argument normalizer")
 
-    replacement = """    public static void fixAttributionSourceUid(Object attributionSource) {
+    replacement = """    public static void fixAttributionSourceInArgs(Object[] args) {
+        if (args == null) return;
+
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (arg == null) continue;
+            String className = arg.getClass().getName();
+
+            if ("android.content.AttributionSource".equals(className)) {
+                Object hostSource = createHostAttributionSource();
+                if (hostSource != null) {
+                    args[i] = hostSource;
+                    Slog.d(TAG, "Replaced virtual AttributionSource with the real host-process source");
+                } else {
+                    fixAttributionSourceUid(arg);
+                    Slog.w(TAG, "Fell back to in-place AttributionSource identity normalization");
+                }
+            } else if (className.endsWith("AttributionSourceState")) {
+                fixAttributionSourceUid(arg);
+            } else if (className.contains("Bundle")) {
+                fixAttributionSourceInBundle(arg);
+            }
+        }
+    }
+
+    private static Object createHostAttributionSource() {
+        try {
+            Class<?> sourceClass = Class.forName("android.content.AttributionSource");
+            java.lang.reflect.Method factory = sourceClass.getMethod("myAttributionSource");
+            Object source = factory.invoke(null);
+            if (source == null) return null;
+
+            // The Linux process belongs to Anti-Pain. Give Android the actual
+            // Binder identity and package, rather than a virtual UID that the
+            // operating system cannot know about.
+            fixAttributionSourceUid(source);
+            return source;
+        } catch (Throwable error) {
+            Slog.w(TAG, "Could not create host AttributionSource: " + error);
+            return null;
+        }
+    }
+
+    public static void fixAttributionSourceUid(Object attributionSource) {
         try {
             if (attributionSource == null) return;
 
@@ -914,87 +957,167 @@ def patch_android16_attribution_source_state() -> None:
             String hostPackage = BlackBoxCore.getHostPkg();
             Class<?> sourceClass = attributionSource.getClass();
 
-            // Android 12+ stores UID and packageName in the nested
-            // AttributionSourceState, not as fields on AttributionSource.
-            // Map only the root source to the real Binder caller identity;
-            // leave its token, attribution tag and next-source chain intact.
             java.lang.reflect.Field stateField = findField(
                     sourceClass, "mAttributionSourceState");
-            if (stateField != null) {
-                stateField.setAccessible(true);
-                Object state = stateField.get(attributionSource);
-                if (state != null) {
-                    java.lang.reflect.Field uidField = findField(state.getClass(), "uid");
-                    java.lang.reflect.Field packageField = findField(
-                            state.getClass(), "packageName");
-                    if (uidField != null && packageField != null) {
-                        uidField.setAccessible(true);
-                        packageField.setAccessible(true);
-                        uidField.setInt(state, hostUid);
-                        packageField.set(state, hostPackage);
+            Object state = stateField == null ? attributionSource : stateField.get(attributionSource);
+            if (state == null) return;
 
-                        if (uidField.getInt(state) == hostUid
-                                && hostPackage.equals(packageField.get(state))) {
-                            Slog.d(TAG, "Mapped nested AttributionSourceState to the host Binder identity");
-                            return;
-                        }
-                    }
+            java.lang.reflect.Field uidField = findField(state.getClass(), "uid");
+            java.lang.reflect.Field packageField = findField(state.getClass(), "packageName");
+            boolean changed = false;
+
+            if (uidField != null) {
+                uidField.setAccessible(true);
+                int oldUid = uidField.getInt(state);
+                uidField.setInt(state, hostUid);
+                changed = true;
+                if (oldUid != hostUid) {
+                    Slog.d(TAG, "Normalized AttributionSource UID " + oldUid + " -> " + hostUid);
                 }
             }
 
-            // Compatibility fallback for older Android releases where the
-            // UID/package fields were exposed directly on AttributionSource.
-            String[] uidFieldNames = {
-                    "mUid", "uid", "mCallingUid", "callingUid", "mSourceUid", "sourceUid"
-            };
-            for (String fieldName : uidFieldNames) {
-                java.lang.reflect.Field uidField = findField(sourceClass, fieldName);
-                if (uidField != null) {
-                    uidField.setAccessible(true);
-                    uidField.setInt(attributionSource, hostUid);
-                    break;
-                }
+            if (packageField != null) {
+                packageField.setAccessible(true);
+                packageField.set(state, hostPackage);
+                changed = true;
             }
 
-            try {
-                java.lang.reflect.Method setUidMethod =
-                        sourceClass.getDeclaredMethod("setUid", int.class);
-                setUidMethod.setAccessible(true);
-                setUidMethod.invoke(attributionSource, hostUid);
-            } catch (NoSuchMethodException ignored) {
-                // Older framework implementations may not expose a setter.
-            }
-
-            String[] packageFieldNames = {
-                    "mPackageName", "packageName", "mSourcePackage", "sourcePackage"
-            };
-            for (String fieldName : packageFieldNames) {
-                java.lang.reflect.Field packageField = findField(sourceClass, fieldName);
-                if (packageField != null) {
-                    packageField.setAccessible(true);
-                    packageField.set(attributionSource, hostPackage);
-                    break;
+            if (!changed) {
+                // Older Android releases may expose the source fields directly.
+                java.lang.reflect.Field legacyUid = findField(sourceClass, "mUid");
+                java.lang.reflect.Field legacyPackage = findField(sourceClass, "mPackageName");
+                if (legacyUid != null) {
+                    legacyUid.setAccessible(true);
+                    legacyUid.setInt(attributionSource, hostUid);
+                }
+                if (legacyPackage != null) {
+                    legacyPackage.setAccessible(true);
+                    legacyPackage.set(attributionSource, hostPackage);
                 }
             }
-            Slog.d(TAG, "Applied legacy AttributionSource identity mapping");
-        } catch (Exception e) {
-            Slog.w(TAG, "Error fixing AttributionSource UID: " + e.getMessage());
+        } catch (Throwable error) {
+            Slog.w(TAG, "Error normalizing AttributionSource: " + error);
         }
     }
 
     private static java.lang.reflect.Field findField(Class<?> type, String fieldName) {
-        Class<?> current = type;
-        while (current != null) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 return current.getDeclaredField(fieldName);
             } catch (NoSuchFieldException ignored) {
-                current = current.getSuperclass();
+                // Continue through the framework class hierarchy.
             }
         }
         return null;
     }
 """
     content = content[:start] + replacement + content[end:]
+
+    if "myAttributionSource" not in content:
+        raise RuntimeError("Host AttributionSource reconstruction was not inserted")
+    if "Normalized AttributionSource UID" not in content:
+        raise RuntimeError("AttributionSource UID diagnostics were not inserted")
+    write(path, content)
+
+
+def patch_google_system_account_manager_bridge() -> None:
+    path = BASE / "fake/service/IAccountManagerProxy.java"
+    content = read(path)
+
+    for marker, import_line in (
+        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
+         "import top.niunaijun.blackbox.BlackBoxCore;\n"),
+        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
+         "import top.niunaijun.blackbox.app.BActivityThread;\n"),
+        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
+         "import top.niunaijun.blackbox.core.GmsCore;\n"),
+        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
+         "import top.niunaijun.blackbox.utils.MethodParameterUtils;\n"),
+    ):
+        if import_line not in content:
+            content = replace_once(content, marker, marker + import_line, "Add system account bridge import")
+
+    old = """    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        Slog.d(TAG, "call " + method.getName());
+        return super.invoke(proxy, method, args);
+    }
+"""
+    new = """    private static boolean shouldUseSystemAccountManager() {
+        String packageName = BActivityThread.getAppPackageName();
+        return GmsCore.isGoogleAppOrService(packageName);
+    }
+
+    @Override
+    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        Slog.d(TAG, "call " + method.getName());
+
+        if (shouldUseSystemAccountManager()) {
+            // Google Play services and Play Store must ask Android's real
+            // AccountManagerService to invoke an authenticator. Calling the
+            // IAccountAuthenticator Binder directly from this app UID fails
+            // Android 16's ACCOUNT_MANAGER signature-permission enforcement.
+            MethodParameterUtils.replaceFirstUid(args);
+            MethodParameterUtils.replaceLastAppPkg(args);
+
+            String methodName = method.getName();
+            if ("getAuthenticatorTypes".equals(methodName) || methodName.endsWith("AsUser")) {
+                if (args != null) {
+                    for (int i = 0; i < args.length; i++) {
+                        if (args[i] instanceof Integer
+                                && ((Integer) args[i]) == BActivityThread.getUserId()) {
+                            args[i] = BlackBoxCore.getHostUserId();
+                        }
+                    }
+                }
+            }
+
+            Slog.i(TAG, "Forwarding Google AccountManager call to Android system service: "
+                    + methodName);
+            try {
+                return method.invoke(getBase(), args);
+            } catch (java.lang.reflect.InvocationTargetException error) {
+                throw error.getCause();
+            }
+        }
+
+        return super.invoke(proxy, method, args);
+    }
+"""
+    content = replace_once(content, old, new, "Route Google account calls through Android AccountManagerService")
+    if "ACCOUNT_MANAGER signature-permission enforcement" not in content:
+        raise RuntimeError("Google system AccountManager bridge diagnostics missing")
+    write(path, content)
+
+
+def patch_firebase_analytics_registrar_discovery() -> None:
+    path = BASE / "fake/service/IPackageManagerProxy.java"
+    content = read(path)
+
+    old = """            ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
+            if (serviceInfo != null)
+                return serviceInfo;
+"""
+    new = """            ServiceInfo serviceInfo = BlackBoxCore.getBPackageManager().getServiceInfo(componentName, flags, BlackBoxCore.getUserId());
+            if (serviceInfo != null) {
+                if ("com.suno.android".equals(BActivityThread.getAppPackageName())
+                        && serviceInfo.metaData != null) {
+                    String analyticsRegistrar =
+                            "com.google.firebase.components:com.google.firebase.analytics.connector.internal.AnalyticsConnectorRegistrar";
+                    if (serviceInfo.metaData.containsKey(analyticsRegistrar)) {
+                        // This optional registrar crashes Firebase initialization in
+                        // the current Suno build inside its virtual PackageManager.
+                        // Keep FirebaseApp, Crashlytics and other registrars intact.
+                        serviceInfo.metaData.remove(analyticsRegistrar);
+                        Slog.w(TAG, "Skipped the failing optional Firebase Analytics registrar for Suno");
+                    }
+                }
+                return serviceInfo;
+            }
+"""
+    content = replace_once(content, old, new, "Skip only Suno's failing optional Firebase Analytics registrar")
+    if "Skipped the failing optional Firebase Analytics registrar for Suno" not in content:
+        raise RuntimeError("Firebase registrar compatibility diagnostic missing")
     write(path, content)
 
 
@@ -1053,12 +1176,15 @@ def main() -> int:
         patch_virtual_provider_installation()
         patch_virtual_account_authenticator_binding()
         patch_android16_attribution_source_state()
+        patch_google_system_account_manager_bridge()
+        patch_firebase_analytics_registrar_discovery()
         patch_broadcast_user_routing()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
             "virtual Google providers and authentic package metadata, declared "
             "Application fallback with a valid base context, virtual account "
-            "authenticator binding, Android 16 AttributionSource mapping, "
+            "authenticator binding, Android 16 host AttributionSource routing, "
+            "system-mediated Google accounts, Suno Firebase registrar isolation, "
             "host-user broadcast routing, transparent GMS calls, and complete "
             "split/native-library import."
         )
