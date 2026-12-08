@@ -1480,10 +1480,19 @@ def patch_google_system_account_manager_bridge() -> None:
 def patch_virtual_account_get_all() -> None:
     path = BASE / "core/system/accounts/BAccountManagerService.java"
     content = read(path)
+    start_marker = "    public Account[] getAccountsAsUser(String accountType, int userId) throws RemoteException {"
+    end_marker = "\n    @Override"
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate BAccountManagerService.getAccountsAsUser")
+    method = content[start:end]
     old = "                if (account.account.type.equals(accountType)) {"
     new = "                if (accountType == null || account.account.type.equals(accountType)) {"
-    content = replace_once(content, old, new,
-            "Make getAccountsAsUser(null) enumerate all virtual account types")
+    if method.count(old) != 1:
+        raise RuntimeError("getAccountsAsUser no longer has the reviewed account-type filter")
+    method = method.replace(old, new)
+    content = content[:start] + method + content[end:]
     write(path, content)
 
 
