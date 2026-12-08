@@ -124,7 +124,8 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/heads/release/')
+    # Cryptographic release gate: set this repository variable only after product-level export classification is completed.
+    if: startsWith(github.ref, 'refs/heads/release/') && vars.ANTIPAIN_EXPORT_CLASSIFICATION_APPROVED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
