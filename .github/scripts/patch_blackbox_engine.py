@@ -2013,7 +2013,9 @@ def patch_provider_mime_argument_routing() -> None:
 
         String methodName = method.getName();
         if (args != null) {
-            rewriteFirstCallingPackage(args);
+            // AttributionSource carries caller identity on Android 12+.
+            // Never mutate arbitrary String arguments here: openTypedAssetFile()
+            // uses a String MIME filter (for example "*/*"), not a package name.
             AttributionSourceUtils.fixAttributionSourceInArgs(args, mVirtualProvider);
         }
 
@@ -2030,23 +2032,6 @@ def patch_provider_mime_argument_routing() -> None:
                 throw cause;
             }
             throw error;
-        }
-    }
-
-    /**
-     * In IContentProvider transactions, the first String parameter is the
-     * calling package. Other String parameters can be MIME filters, method
-     * names, SQL selections, or data; never rewrite them.
-     */
-    private void rewriteFirstCallingPackage(Object[] args) {
-        if (mAppPkg == null || args == null) {
-            return;
-        }
-        for (int i = 0; i < args.length; i++) {
-            if (args[i] instanceof String) {
-                args[i] = mAppPkg;
-                return;
-            }
         }
     }
 
@@ -2078,8 +2063,8 @@ def patch_provider_mime_argument_routing() -> None:
     if old_safe in content:
         content = replace_once(content, old_safe, new_safe,
                 "Use correct ContentProvider primitive return defaults")
-    if "if (arg instanceof String)" in content:
-        raise RuntimeError("ContentProviderStub still rewrites every String argument")
+    if "rewriteFirstCallingPackage" in content or "args[i] = mAppPkg" in content:
+        raise RuntimeError("ContentProviderStub still mutates arbitrary String arguments")
     write(path, content)
 
 
