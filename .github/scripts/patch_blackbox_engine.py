@@ -1487,13 +1487,13 @@ def patch_legacy_binder_shims() -> None:
     # fingerprint service using the graphics-stats AIDL interface.
     for import_line, injector_line, label in (
         (
-            "import top.niunaijun.blackbox.fake.service.IXiaomiAttributionSourceProxy;\\n",
-            "        addInjector(new IXiaomiAttributionSourceProxy());\\n",
+            "import top.niunaijun.blackbox.fake.service.IXiaomiAttributionSourceProxy;\n",
+            "        addInjector(new IXiaomiAttributionSourceProxy());\n",
             "Disable the global Xiaomi AttributionSource bypass",
         ),
         (
-            "import top.niunaijun.blackbox.fake.service.IFingerprintManagerProxy;\\n",
-            "                addInjector(new IFingerprintManagerProxy());\\n",
+            "import top.niunaijun.blackbox.fake.service.IFingerprintManagerProxy;\n",
+            "                addInjector(new IFingerprintManagerProxy());\n",
             "Disable the mismatched legacy fingerprint Binder shim",
         ),
     ):
