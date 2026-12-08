@@ -438,6 +438,245 @@ def patch_application_creation_fallback() -> None:
     write(path, content)
 
 
+
+def patch_application_context_attachment() -> None:
+    path = BASE / "app/BActivityThread.java"
+    content = read(path)
+    if "import android.content.ContextWrapper;" not in content:
+        raise RuntimeError("ContextWrapper import is missing from BActivityThread")
+
+    content = replace_once(
+        content,
+        'Method attachBaseContext = Application.class.getDeclaredMethod("attachBaseContext", Context.class);',
+        'Method attachBaseContext = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);',
+        "Resolve attachBaseContext from its declaring ContextWrapper class",
+    )
+    old_attach = """                attachBaseContext.invoke(application, packageContext);
+                Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);"""
+    new_attach = """                attachBaseContext.invoke(application, packageContext);
+                if (application.getBaseContext() == null) {
+                    throw new IllegalStateException("Application base context is still null after attach");
+                }
+                Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);"""
+    content = replace_once(
+        content, old_attach, new_attach,
+        "Verify that the Application received its base context",
+    )
+    write(path, content)
+
+
+def patch_virtual_account_authenticator_binding() -> None:
+    path = BASE / "core/system/accounts/BAccountManagerService.java"
+    content = read(path)
+
+    fields_marker = "        protected final BUserAccounts mAccounts;\n"
+    fields_replacement = """        protected final BUserAccounts mAccounts;
+        // The account authenticator is a virtual app service. Track both the
+        // virtual service record and the host-side proxy ServiceConnection.
+        private volatile boolean mVirtualServiceBound = false;
+        private volatile boolean mHostServiceBound = false;
+"""
+    content = replace_once(
+        content, fields_marker, fields_replacement,
+        "Track virtual and host account-authenticator bindings",
+    )
+
+    old_unbind = """        private void unbind() {
+            if (mAuthenticator != null) {
+                mAuthenticator = null;
+                mContext.unbindService(this);
+            }
+        }"""
+    new_unbind = """        private void unbind() {
+            mAuthenticator = null;
+
+            if (mHostServiceBound) {
+                try {
+                    mContext.unbindService(this);
+                } catch (IllegalArgumentException ignored) {
+                    // The host-side bind may already have been disconnected.
+                } finally {
+                    mHostServiceBound = false;
+                }
+            }
+
+            if (mVirtualServiceBound) {
+                try {
+                    BlackBoxCore.getBActivityManager().unbindService(this, mAccounts.userId);
+                } catch (Exception error) {
+                    Log.w(TAG, "Could not release virtual authenticator binding", error);
+                } finally {
+                    mVirtualServiceBound = false;
+                }
+            }
+        }"""
+    content = replace_once(
+        content, old_unbind, new_unbind,
+        "Release both sides of the virtual authenticator binding",
+    )
+
+    old_bind = """            int flags = Context.BIND_AUTO_CREATE;
+
+
+
+            if (!mContext.bindService(intent, this, flags)) {
+                if (Log.isLoggable(TAG, Log.VERBOSE)) {
+                    Log.v(TAG, "bindService to " + componentName + " failed");
+                }
+                return false;
+            }
+
+            return true;"""
+    new_bind = """            int flags = Context.BIND_AUTO_CREATE;
+
+            // Resolve and start the authenticator inside the virtual package
+            // manager first. Android itself can only bind to the host proxy
+            // Service declared by Anti-Pain, not directly to this virtual GMS
+            // component.
+            Intent proxyIntent = BlackBoxCore.getBActivityManager().bindService(
+                    intent, this, null, mAccounts.userId);
+            if (proxyIntent == null) {
+                Log.w(TAG, "Virtual authenticator could not be resolved: " + componentName);
+                return false;
+            }
+
+            ComponentName proxyComponent = proxyIntent.getComponent();
+            String hostPackage = BlackBoxCore.getHostPkg();
+            if (proxyComponent == null || hostPackage == null
+                    || !hostPackage.equals(proxyComponent.getPackageName())) {
+                Log.w(TAG, "Virtual authenticator did not resolve to a host proxy: "
+                        + componentName + " -> " + proxyComponent);
+                return false;
+            }
+
+            mVirtualServiceBound = true;
+            try {
+                if (!mContext.bindService(proxyIntent, this, flags)) {
+                    Log.w(TAG, "Host proxy bind failed for virtual authenticator: " + componentName);
+                    unbind();
+                    return false;
+                }
+                mHostServiceBound = true;
+                return true;
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Host proxy bind threw for virtual authenticator: " + componentName, error);
+                unbind();
+                return false;
+            }"""
+    content = replace_once(
+        content, old_bind, new_bind,
+        "Bind Google authenticator through the virtual service dispatcher",
+    )
+
+    if "mContext.bindService(intent, this, flags)" in content:
+        raise RuntimeError("A direct host bind to the virtual authenticator remains")
+    write(path, content)
+
+
+def patch_android16_attribution_source_state() -> None:
+    path = BASE / "utils/AttributionSourceUtils.java"
+    content = read(path)
+
+    start_marker = "    public static void fixAttributionSourceUid(Object attributionSource) {"
+    end_marker = "\n    public static void fixAttributionSourceInBundle(Object bundle) {"
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate AttributionSource UID compatibility helper")
+
+    replacement = """    public static void fixAttributionSourceUid(Object attributionSource) {
+        try {
+            if (attributionSource == null) return;
+
+            int hostUid = BlackBoxCore.getHostUid();
+            String hostPackage = BlackBoxCore.getHostPkg();
+            Class<?> sourceClass = attributionSource.getClass();
+
+            // Android 12+ stores UID and packageName in the nested
+            // AttributionSourceState, not as fields on AttributionSource.
+            // Map only the root source to the real Binder caller identity;
+            // leave its token, attribution tag and next-source chain intact.
+            java.lang.reflect.Field stateField = findField(
+                    sourceClass, "mAttributionSourceState");
+            if (stateField != null) {
+                stateField.setAccessible(true);
+                Object state = stateField.get(attributionSource);
+                if (state != null) {
+                    java.lang.reflect.Field uidField = findField(state.getClass(), "uid");
+                    java.lang.reflect.Field packageField = findField(
+                            state.getClass(), "packageName");
+                    if (uidField != null && packageField != null) {
+                        uidField.setAccessible(true);
+                        packageField.setAccessible(true);
+                        uidField.setInt(state, hostUid);
+                        packageField.set(state, hostPackage);
+
+                        if (uidField.getInt(state) == hostUid
+                                && hostPackage.equals(packageField.get(state))) {
+                            Slog.d(TAG, "Mapped nested AttributionSourceState to the host Binder identity");
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // Compatibility fallback for older Android releases where the
+            // UID/package fields were exposed directly on AttributionSource.
+            String[] uidFieldNames = {
+                    "mUid", "uid", "mCallingUid", "callingUid", "mSourceUid", "sourceUid"
+            };
+            for (String fieldName : uidFieldNames) {
+                java.lang.reflect.Field uidField = findField(sourceClass, fieldName);
+                if (uidField != null) {
+                    uidField.setAccessible(true);
+                    uidField.setInt(attributionSource, hostUid);
+                    break;
+                }
+            }
+
+            try {
+                java.lang.reflect.Method setUidMethod =
+                        sourceClass.getDeclaredMethod("setUid", int.class);
+                setUidMethod.setAccessible(true);
+                setUidMethod.invoke(attributionSource, hostUid);
+            } catch (NoSuchMethodException ignored) {
+                // Older framework implementations may not expose a setter.
+            }
+
+            String[] packageFieldNames = {
+                    "mPackageName", "packageName", "mSourcePackage", "sourcePackage"
+            };
+            for (String fieldName : packageFieldNames) {
+                java.lang.reflect.Field packageField = findField(sourceClass, fieldName);
+                if (packageField != null) {
+                    packageField.setAccessible(true);
+                    packageField.set(attributionSource, hostPackage);
+                    break;
+                }
+            }
+            Slog.d(TAG, "Applied legacy AttributionSource identity mapping");
+        } catch (Exception e) {
+            Slog.w(TAG, "Error fixing AttributionSource UID: " + e.getMessage());
+        }
+    }
+
+    private static java.lang.reflect.Field findField(Class<?> type, String fieldName) {
+        Class<?> current = type;
+        while (current != null) {
+            try {
+                return current.getDeclaredField(fieldName);
+            } catch (NoSuchFieldException ignored) {
+                current = current.getSuperclass();
+            }
+        }
+        return null;
+    }
+"""
+    content = content[:start] + replacement + content[end:]
+    write(path, content)
+
+
+
 def patch_broadcast_user_routing() -> None:
     path = BASE / "fake/service/IActivityManagerProxy.java"
     content = read(path)
@@ -488,12 +727,17 @@ def main() -> int:
         patch_google_provider_routing()
         patch_fake_play_store_metadata()
         patch_application_creation_fallback()
+        patch_application_context_attachment()
+        patch_virtual_account_authenticator_binding()
+        patch_android16_attribution_source_state()
         patch_broadcast_user_routing()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
-            "virtual Google providers, authentic package metadata, declared "
-            "Application fallback, host-user broadcast routing, transparent "
-            "GMS calls, and complete split/native-library import."
+            "virtual Google providers and authentic package metadata, declared "
+            "Application fallback with a valid base context, virtual account "
+            "authenticator binding, Android 16 AttributionSource mapping, "
+            "host-user broadcast routing, transparent GMS calls, and complete "
+            "split/native-library import."
         )
         return 0
     except Exception as error:
