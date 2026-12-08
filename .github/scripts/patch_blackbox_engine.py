@@ -445,24 +445,115 @@ def patch_application_context_attachment() -> None:
     if "import android.content.ContextWrapper;" not in content:
         raise RuntimeError("ContextWrapper import is missing from BActivityThread")
 
-    content = replace_once(
-        content,
-        'Method attachBaseContext = Application.class.getDeclaredMethod("attachBaseContext", Context.class);',
+    # The vendor engine has two fallback Application constructors. Both must
+    # attach through ContextWrapper, which actually declares attachBaseContext.
+    old_declaration = 'Method attachBaseContext = Application.class.getDeclaredMethod("attachBaseContext", Context.class);'
+    if content.count(old_declaration) != 2:
+        raise RuntimeError(
+            "Expected both Application fallback paths to use the same invalid "
+            "attachBaseContext lookup"
+        )
+    content = content.replace(
+        old_declaration,
         'Method attachBaseContext = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);',
-        "Resolve attachBaseContext from its declaring ContextWrapper class",
     )
-    old_attach = """                attachBaseContext.invoke(application, packageContext);
-                Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);"""
-    new_attach = """                attachBaseContext.invoke(application, packageContext);
-                if (application.getBaseContext() == null) {
-                    throw new IllegalStateException("Application base context is still null after attach");
-                }
-                Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);"""
-    content = replace_once(
-        content, old_attach, new_attach,
-        "Verify that the Application received its base context",
+
+    ensure_start_marker = "    private void ensureApplicationBaseContext(Application application, android.content.pm.ApplicationInfo appInfo) {"
+    ensure_end_marker = "    private Context createFallbackContext("
+    ensure_start = content.find(ensure_start_marker)
+    ensure_end = content.find(ensure_end_marker, ensure_start)
+    if ensure_start < 0 or ensure_end < 0:
+        raise RuntimeError("Could not locate Application base-context fallback method")
+
+    ensure_replacement = """    private void ensureApplicationBaseContext(Application application, android.content.pm.ApplicationInfo appInfo) {
+        if (application == null) {
+            throw new IllegalArgumentException("Application instance is null");
+        }
+        if (application.getBaseContext() != null) {
+            Slog.d(TAG, "Application already has base context: " + appInfo.className);
+            return;
+        }
+
+        Context packageContext = createPackageContext(appInfo);
+        if (packageContext == null) {
+            packageContext = createFallbackContext(appInfo.packageName);
+        }
+        if (packageContext == null) {
+            throw new IllegalStateException("Could not create a context for " + appInfo.className);
+        }
+
+        try {
+            Method attachBaseContext = ContextWrapper.class.getDeclaredMethod(
+                    "attachBaseContext", Context.class);
+            attachBaseContext.setAccessible(true);
+            attachBaseContext.invoke(application, packageContext);
+        } catch (Exception error) {
+            throw new IllegalStateException(
+                    "Could not attach the base context to " + appInfo.className, error);
+        }
+
+        if (application.getBaseContext() == null) {
+            throw new IllegalStateException(
+                    "Application base context is still null for " + appInfo.className);
+        }
+        Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);
+    }
+
+"""
+    content = content[:ensure_start] + ensure_replacement + content[ensure_end:]
+
+    minimal_start_marker = "    private Application createMinimalApplication(Context packageContext, String packageName) {"
+    minimal_end_marker = "    public static class AppBindData {"
+    minimal_start = content.find(minimal_start_marker)
+    minimal_end = content.find(minimal_end_marker, minimal_start)
+    if minimal_start < 0 or minimal_end < 0:
+        raise RuntimeError("Could not locate minimal Application fallback method")
+    minimal = content[minimal_start:minimal_end]
+
+    old_minimal_attach = """                    Method attachBaseContext = ContextWrapper.class.getDeclaredMethod("attachBaseContext", Context.class);
+                    attachBaseContext.setAccessible(true);
+                    attachBaseContext.invoke(app, packageContext);
+                    Slog.d(TAG, "Successfully attached base context to minimal application for " + packageName);"""
+    new_minimal_attach = """                    Method attachBaseContext = ContextWrapper.class.getDeclaredMethod(
+                            "attachBaseContext", Context.class);
+                    attachBaseContext.setAccessible(true);
+                    attachBaseContext.invoke(app, packageContext);
+                    if (app.getBaseContext() == null) {
+                        throw new IllegalStateException("Minimal Application base context is still null");
+                    }
+                    Slog.d(TAG, "Successfully attached base context to minimal application for " + packageName);"""
+    minimal = replace_once(
+        minimal, old_minimal_attach, new_minimal_attach,
+        "Verify the minimal Application base context",
     )
+    old_minimal_catch = """                } catch (Exception e) {
+                    Slog.w(TAG, "Could not attach base context to minimal application: " + e.getMessage());
+                }"""
+    new_minimal_catch = """                } catch (Exception e) {
+                    Slog.e(TAG, "Could not attach base context to minimal application", e);
+                    return null;
+                }"""
+    minimal = replace_once(
+        minimal, old_minimal_catch, new_minimal_catch,
+        "Do not return a minimal Application without a base context",
+    )
+    old_null_context = """            } else {
+                Slog.w(TAG, "Package context is null, cannot attach base context to minimal application");
+            }"""
+    new_null_context = """            } else {
+                Slog.w(TAG, "Package context is null, cannot attach base context to minimal application");
+                return null;
+            }"""
+    minimal = replace_once(
+        minimal, old_null_context, new_null_context,
+        "Reject a minimal Application with no package context",
+    )
+    content = content[:minimal_start] + minimal + content[minimal_end:]
+
+    if 'Application.class.getDeclaredMethod("attachBaseContext", Context.class)' in content:
+        raise RuntimeError("Invalid Application.attachBaseContext reflection remains")
     write(path, content)
+
 
 
 def patch_virtual_account_authenticator_binding() -> None:
