@@ -13,7 +13,7 @@ dependencyResolutionManagement {
         maven("https://www.jitpack.io")
     }
 }
-rootProject.name = "AntiPainClone"
+rootProject.name = "CloneStudio"
 include(":app", ":Bcore", ":black-reflection", ":compiler")
 project(":Bcore").projectDir = file("vendor/MaxCloner/Bcore")
 project(":black-reflection").projectDir = file("vendor/MaxCloner/black-reflection")
