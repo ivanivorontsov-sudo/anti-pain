@@ -289,11 +289,11 @@
     <string name="container_backup_nothing_to_export">Пока нет профилей для резервной копии.</string>
     <string name="container_backup_export_title">Зашифровать резервную копию</string>
     <string name="container_backup_import_title">Открыть резервную копию</string>
-    <string name="container_backup_password_hint">Пароль (не менее 10 символов)</string>
+    <string name="container_backup_password_hint">Пароль (10–128 символов)</string>
     <string name="container_backup_password_confirm">Повтори пароль</string>
     <string name="container_backup_password_help">Пароль защищает файл шифрованием. Сохрани его отдельно: восстановить файл без пароля нельзя.</string>
     <string name="container_backup_import_help">Введи пароль, заданный при экспорте.</string>
-    <string name="container_backup_password_short">Пароль должен содержать не менее 10 символов.</string>
+    <string name="container_backup_password_short">Пароль должен содержать от 10 до 128 символов.</string>
     <string name="container_backup_password_mismatch">Пароли не совпадают.</string>
     <string name="container_backup_export_success">Зашифрованная резервная копия сохранена.</string>
     <string name="container_backup_export_failed">Не удалось сохранить резервную копию.</string>
