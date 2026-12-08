@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.8.3 • виртуальные пространства и APK-копии</string>
+    <string name="settings_about_desc">v1.8.4 • виртуальные пространства и APK-копии</string>
     <string name="settings_dark_only">Clone Studio использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.8.3</string>
+    <string name="version_label">v1.8.4</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
