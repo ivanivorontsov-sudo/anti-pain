@@ -569,6 +569,224 @@ def patch_application_context_attachment() -> None:
 
 
 
+
+def patch_virtual_provider_installation() -> None:
+    path = BASE / "app/BActivityThread.java"
+    content = read(path)
+
+    providers_start = "    private void installProviders(Context context, String processName, List<ProviderInfo> provider) {"
+    providers_end = "    public Object getPackageInfo() {"
+    start = content.find(providers_start)
+    end = content.find(providers_end, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate virtual ContentProvider installation method")
+
+    providers_replacement = """    private void installProviders(Context context, String processName, List<ProviderInfo> provider) {
+        long origId = Binder.clearCallingIdentity();
+        try {
+            if (provider == null || provider.isEmpty()) {
+                Slog.w(TAG, "No virtual ContentProviders were returned for " + context.getPackageName());
+                return;
+            }
+
+            String currentProcess = processName;
+            if (currentProcess == null || currentProcess.length() == 0) {
+                currentProcess = context.getPackageName();
+            }
+            Slog.i(TAG, "Installing " + provider.size() + " virtual ContentProviders for "
+                    + context.getPackageName() + " process=" + currentProcess);
+
+            for (ProviderInfo providerInfo : provider) {
+                if (providerInfo == null) {
+                    Slog.w(TAG, "Skipping null virtual ProviderInfo");
+                    continue;
+                }
+
+                String providerProcess = providerInfo.processName;
+                if (providerProcess == null || providerProcess.length() == 0) {
+                    providerProcess = providerInfo.packageName;
+                }
+                String name = providerInfo.name == null ? "<unnamed>" : providerInfo.name;
+                String authority = providerInfo.authority == null ? "<no-authority>" : providerInfo.authority;
+
+                if (providerInfo.name != null && isAntiDetectProvider(providerInfo.name)) {
+                    Slog.w(TAG, "Skipping anti-detect ContentProvider: " + name);
+                    continue;
+                }
+
+                boolean belongsToProcess = providerInfo.multiprocess
+                        || currentProcess.equals(providerProcess)
+                        || context.getPackageName().equals(providerProcess);
+                if (!belongsToProcess) {
+                    Slog.d(TAG, "Provider belongs to another process; skipping " + name
+                            + " providerProcess=" + providerProcess);
+                    continue;
+                }
+
+                Slog.d(TAG, "Installing virtual provider " + name + " authority=" + authority
+                        + " process=" + providerProcess);
+                try {
+                    installProvider(BlackBoxCore.mainThread(), context, providerInfo, null);
+                    Slog.i(TAG, "Installed virtual ContentProvider " + name + " authority=" + authority);
+                } catch (Throwable error) {
+                    Slog.e(TAG, "ActivityThread failed to install virtual ContentProvider "
+                            + name + " authority=" + authority, error);
+
+                    if (isProviderReflectionFailure(error) && context instanceof Application) {
+                        Slog.w(TAG, "Using direct attachInfo fallback for provider " + name);
+                        if (!installContentProvider((Application) context, providerInfo)) {
+                            Slog.e(TAG, "Direct ContentProvider fallback also failed for " + name);
+                        }
+                    }
+                }
+            }
+        } finally {
+            Binder.restoreCallingIdentity(origId);
+            ContentProviderDelegate.init();
+        }
+    }
+
+    private static boolean isProviderReflectionFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof NoSuchMethodException
+                    || current instanceof IllegalAccessException
+                    || current instanceof IllegalArgumentException
+                    || current instanceof SecurityException
+                    || "java.lang.reflect.InaccessibleObjectException".equals(
+                            current.getClass().getName())) {
+                return true;
+            }
+            // Do not fall back after InvocationTargetException: the provider
+            // itself may already have run and thrown from onCreate().
+            if (current instanceof java.lang.reflect.InvocationTargetException) {
+                return false;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+"""
+    content = content[:start] + providers_replacement + content[end:]
+
+    old_install_provider = """    public static void installProvider(Object mainThread, Context context, ProviderInfo providerInfo, Object holder) throws Throwable {
+        Method installProvider = Reflector.findMethodByFirstName(mainThread.getClass(), "installProvider");
+        if (installProvider != null) {
+            installProvider.setAccessible(true);
+            installProvider.invoke(mainThread, context, holder, providerInfo, false, true, true);
+        }
+    }
+"""
+    new_install_provider = """    public static void installProvider(Object mainThread, Context context, ProviderInfo providerInfo, Object holder) throws Throwable {
+        Method method = findCompatibleInstallProviderMethod(mainThread.getClass(), context);
+        if (method == null) {
+            throw new NoSuchMethodException(
+                    "No compatible ActivityThread.installProvider method on "
+                            + mainThread.getClass().getName());
+        }
+
+        method.setAccessible(true);
+        try {
+            Class<?>[] parameters = method.getParameterTypes();
+            if (parameters.length == 6) {
+                method.invoke(mainThread, context, holder, providerInfo, false, true, true);
+            } else if (parameters.length == 5) {
+                method.invoke(mainThread, context, holder, providerInfo, false, true);
+            } else {
+                throw new NoSuchMethodException("Unsupported installProvider signature: " + method);
+            }
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            // Preserve provider exceptions. Retrying with a second attach path
+            // after onCreate() has begun could execute a provider twice.
+            throw error;
+        }
+    }
+
+    private static Method findCompatibleInstallProviderMethod(Class<?> type, Context context) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            for (Method candidate : current.getDeclaredMethods()) {
+                if (!"installProvider".equals(candidate.getName())) {
+                    continue;
+                }
+
+                Class<?>[] parameters = candidate.getParameterTypes();
+                if (parameters.length == 6
+                        && parameters[0].isAssignableFrom(context.getClass())
+                        && parameters[1].getName().endsWith("ContentProviderHolder")
+                        && parameters[2] == ProviderInfo.class
+                        && parameters[3] == boolean.class
+                        && parameters[4] == boolean.class
+                        && parameters[5] == boolean.class) {
+                    return candidate;
+                }
+
+                if (parameters.length == 5
+                        && parameters[0].isAssignableFrom(context.getClass())
+                        && parameters[1].getName().endsWith("IContentProvider")
+                        && parameters[2] == ProviderInfo.class
+                        && parameters[3] == boolean.class
+                        && parameters[4] == boolean.class) {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+"""
+    content = replace_once(
+        content, old_install_provider, new_install_provider,
+        "Select the Android-compatible ActivityThread.installProvider signature",
+    )
+
+    direct_start = "    private void installContentProvider(Application application, android.content.pm.ProviderInfo providerInfo) {"
+    direct_end = "    private static boolean isAntiDetectProvider(String className) {"
+    direct_start_index = content.find(direct_start)
+    direct_end_index = content.find(direct_end, direct_start_index)
+    if direct_start_index < 0 or direct_end_index < 0:
+        raise RuntimeError("Could not locate direct ContentProvider fallback helper")
+
+    direct_replacement = """    private boolean installContentProvider(Application application, android.content.pm.ProviderInfo providerInfo) {
+        if (application == null || providerInfo == null || providerInfo.name == null) {
+            Slog.w(TAG, "Cannot directly attach a null Application or ProviderInfo");
+            return false;
+        }
+        if (isAntiDetectProvider(providerInfo.name)) {
+            Slog.w(TAG, "Refusing direct attach of anti-detect provider: " + providerInfo.name);
+            return false;
+        }
+
+        try {
+            ClassLoader classLoader = application.getClassLoader();
+            if (classLoader == null) {
+                classLoader = ClassLoader.getSystemClassLoader();
+            }
+            android.content.ContentProvider contentProvider =
+                    (android.content.ContentProvider) classLoader
+                            .loadClass(providerInfo.name).newInstance();
+            contentProvider.attachInfo(application, providerInfo);
+            Slog.i(TAG, "Directly attached ContentProvider " + providerInfo.name
+                    + " authority=" + providerInfo.authority);
+            return true;
+        } catch (Throwable error) {
+            Slog.e(TAG, "Direct ContentProvider attach failed for " + providerInfo.name, error);
+            return false;
+        }
+    }
+
+"""
+    content = content[:direct_start_index] + direct_replacement + content[direct_end_index:]
+
+    if "Reflector.findMethodByFirstName(mainThread.getClass(), \"installProvider\")" in content:
+        raise RuntimeError("Unsafe first-name ActivityThread.installProvider lookup remains")
+    if "No virtual ContentProviders were returned" not in content:
+        raise RuntimeError("Provider diagnostics were not inserted")
+    if "FirebaseInitProvider" in content:
+        raise RuntimeError("Do not hard-code a Firebase-only provider exception")
+    write(path, content)
+
+
+
 def patch_virtual_account_authenticator_binding() -> None:
     path = BASE / "core/system/accounts/BAccountManagerService.java"
     content = read(path)
@@ -832,6 +1050,7 @@ def main() -> int:
         patch_fake_play_store_metadata()
         patch_application_creation_fallback()
         patch_application_context_attachment()
+        patch_virtual_provider_installation()
         patch_virtual_account_authenticator_binding()
         patch_android16_attribution_source_state()
         patch_broadcast_user_routing()
