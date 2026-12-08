@@ -59,7 +59,7 @@ class ContainerActivity : AppCompatActivity() {
             val password = pendingBackupPassword
             pendingBackupPassword = null
             if (uri == null) {
-                password?.fill('\\u0000')
+                password?.fill('\u0000')
             } else if (password != null) {
                 exportProfileBackup(uri, password)
             }
@@ -109,7 +109,7 @@ class ContainerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        pendingBackupPassword?.fill('\\u0000')
+        pendingBackupPassword?.fill('\u0000')
         pendingBackupPassword = null
         super.onDestroy()
     }
@@ -461,7 +461,7 @@ class ContainerActivity : AppCompatActivity() {
                     }.exceptionOrNull()
                 }
             } finally {
-                password.fill('\\u0000')
+                password.fill('\u0000')
             }
             if (isFinishing || isDestroyed) return@launch
             if (error == null) {
@@ -506,7 +506,7 @@ class ContainerActivity : AppCompatActivity() {
                     }
                 }
             } finally {
-                password.fill('\\u0000')
+                password.fill('\u0000')
             }
             if (isFinishing || isDestroyed) return@launch
             result.onSuccess { (profiles, available) ->
