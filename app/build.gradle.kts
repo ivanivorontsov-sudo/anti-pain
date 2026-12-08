@@ -5,8 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionCode = 14
-val appVersionName = "1.8.4"
+val appVersionCode = 15
+val appVersionName = "1.8.5"
 
 base {
     archivesName.set("CloneStudio-$appVersionName")
@@ -28,7 +28,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "ru.ivanivorontsov.antipain.realme15.v184"
+        applicationId = "ru.ivanivorontsov.antipain.realme15.v185"
         minSdk = 26
         targetSdk = 28
         versionCode = appVersionCode
@@ -121,6 +121,8 @@ dependencies {
 
     // BlackBox userspace virtualization engine (no root, no ADB/Shizuku).
     implementation(project(":Bcore"))
+    // Android 15/16 hidden-API bootstrap; initialize before BlackBox hooks in every process.
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 
     // Binary AndroidManifest.xml + resources.arsc read/write.
     // REAndroid ARSCLib, Apache-2.0, pure Java, works on Android.

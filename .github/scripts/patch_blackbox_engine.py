@@ -683,9 +683,7 @@ def patch_virtual_provider_installation() -> None:
                     continue;
                 }
 
-                boolean belongsToProcess = providerInfo.multiprocess
-                        || currentProcess.equals(providerProcess)
-                        || context.getPackageName().equals(providerProcess);
+                boolean belongsToProcess = currentProcess.equals(providerProcess);
                 if (!belongsToProcess) {
                     Slog.d(TAG, "Provider belongs to another process; skipping " + name
                             + " providerProcess=" + providerProcess);
@@ -850,6 +848,14 @@ def patch_virtual_provider_installation() -> None:
         raise RuntimeError("Unsafe first-name ActivityThread.installProvider lookup remains")
     if "No virtual ContentProviders were returned" not in content:
         raise RuntimeError("Provider diagnostics were not inserted")
+    fallback_guard = """                    if (processName.equals(providerInfo.processName) ||
+                            providerInfo.processName.equals(context.getPackageName()) || providerInfo.multiprocess) {"""
+    fallback_replacement = """                    if (providerInfo != null && providerInfo.processName != null
+                            && processName.equals(providerInfo.processName)) {"""
+    content = replace_once(
+        content, fallback_guard, fallback_replacement,
+        "Require exact process ownership in the provider error fallback",
+    )
     if "FirebaseInitProvider" in content:
         raise RuntimeError("Do not hard-code a Firebase-only provider exception")
     write(path, content)
@@ -966,247 +972,597 @@ def patch_virtual_account_authenticator_binding() -> None:
 
 def patch_android16_attribution_source_state() -> None:
     path = BASE / "utils/AttributionSourceUtils.java"
-    content = read(path)
+    replacement = """package top.niunaijun.blackbox.utils;
 
-    start_marker = "    public static void fixAttributionSourceInArgs(Object[] args) {"
-    end_marker = "\n    public static void fixAttributionSourceInBundle(Object bundle) {"
-    start = content.find(start_marker)
-    end = content.find(end_marker, start)
-    if start < 0 or end < 0:
-        raise RuntimeError("Could not locate AttributionSource argument normalizer")
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Parcelable;
+import android.os.Process;
 
-    replacement = """    public static void fixAttributionSourceInArgs(Object[] args) {
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
+
+public final class AttributionSourceUtils {
+    private static final String TAG = "AttributionSourceUtils";
+
+    private AttributionSourceUtils() {
+    }
+
+    public static void fixAttributionSourceInArgs(Object[] args) {
+        // The destination is unknown here. Leave the caller identity untouched;
+        // ContentProviderStub performs normalization with provider-kind context.
+    }
+
+    public static void fixAttributionSourceInArgs(Object[] args, boolean virtualProvider) {
         if (args == null) return;
-
         for (int i = 0; i < args.length; i++) {
-            Object arg = args[i];
-            if (arg == null) continue;
-            String className = arg.getClass().getName();
-
-            if ("android.content.AttributionSource".equals(className)) {
-                Object hostSource = createHostAttributionSource();
-                if (hostSource != null) {
-                    args[i] = hostSource;
-                    Slog.d(TAG, "Replaced virtual AttributionSource with the real host-process source");
-                } else {
-                    fixAttributionSourceUid(arg);
-                    Slog.w(TAG, "Fell back to in-place AttributionSource identity normalization");
-                }
-            } else if (className.endsWith("AttributionSourceState")) {
-                fixAttributionSourceUid(arg);
-            } else if (className.contains("Bundle")) {
-                fixAttributionSourceInBundle(arg);
+            Object value = args[i];
+            if (value == null) continue;
+            if (isAttributionSource(value)) {
+                args[i] = normalizeForProvider(value, virtualProvider);
+            } else if (value instanceof Bundle) {
+                fixAttributionSourceInBundle((Bundle) value, virtualProvider);
             }
         }
     }
 
-    private static Object createHostAttributionSource() {
+    public static Object createAttributionSourceForCurrentProcess(String attributionTag, Object next) {
+        int uid = currentVirtualUid();
+        String packageName = currentVirtualPackage();
+        if (!isVirtualUid(uid) || packageName == null) {
+            uid = BlackBoxCore.getHostUid();
+            packageName = BlackBoxCore.getHostPkg();
+        }
+        return buildAttributionSource(uid, packageName, attributionTag, next, null);
+    }
+
+    public static Object createAttributionSource(int uid, String packageName, String attributionTag) {
+        return buildAttributionSource(uid, packageName, attributionTag, null, null);
+    }
+
+    private static Object normalizeForProvider(Object source, boolean virtualProvider) {
+        int uid = virtualProvider ? currentVirtualUid() : BlackBoxCore.getHostUid();
+        String packageName = virtualProvider ? currentVirtualPackage() : BlackBoxCore.getHostPkg();
+        if (virtualProvider && (!isVirtualUid(uid) || packageName == null)) {
+            Slog.w(TAG, "Virtual provider identity is not initialized; retaining original AttributionSource");
+            return source;
+        }
+
+        String tag = stringValue(invokeNoArgs(source, "getAttributionTag"));
+        Object next = invokeNoArgs(source, "getNext");
+        return buildAttributionSource(uid, packageName, tag, next, source);
+    }
+
+    private static Object buildAttributionSource(
+            int uid, String packageName, String attributionTag, Object next, Object original) {
+        if (packageName == null || packageName.length() == 0) return null;
         try {
             Class<?> sourceClass = Class.forName("android.content.AttributionSource");
-            java.lang.reflect.Method factory = sourceClass.getMethod("myAttributionSource");
-            Object source = factory.invoke(null);
-            if (source == null) return null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                Class<?> builderClass = Class.forName("android.content.AttributionSource$Builder");
+                Constructor<?> constructor = builderClass.getConstructor(int.class);
+                Object builder = constructor.newInstance(uid);
+                invokeBuilder(builderClass, builder, "setPackageName", String.class, packageName);
+                invokeBuilder(builderClass, builder, "setAttributionTag", String.class, attributionTag);
 
-            // The Linux process belongs to Anti-Pain. Give Android the actual
-            // Binder identity and package, rather than a virtual UID that the
-            // operating system cannot know about.
-            fixAttributionSourceUid(source);
-            return source;
+                if (next != null) {
+                    invokeBuilder(builderClass, builder, "setNext", sourceClass, next);
+                }
+                if (original != null) {
+                    copyIntProperty(original, builder, builderClass, "getDeviceId", "setDeviceId");
+                    copyIntProperty(original, builder, builderClass, "getPid", "setPid");
+                }
+                return builderClass.getMethod("build").invoke(builder);
+            }
+
+            // AttributionSource is a public API starting at API 31. This branch
+            // only serves vendor backports which expose it before that API.
+            try {
+                Constructor<?> constructor = sourceClass.getDeclaredConstructor(
+                        int.class, String.class, String.class);
+                constructor.setAccessible(true);
+                return constructor.newInstance(uid, packageName, attributionTag);
+            } catch (NoSuchMethodException ignored) {
+                return null;
+            }
+        } catch (Throwable builderError) {
+            Slog.w(TAG, "Public AttributionSource.Builder failed; using accessible-field fallback: "
+                    + builderError.getClass().getSimpleName() + ": " + builderError.getMessage());
+            return normalizeWithAccessibleFields(original, uid, packageName);
+        }
+    }
+
+    private static void invokeBuilder(
+            Class<?> builderClass, Object builder, String methodName,
+            Class<?> parameterType, Object value) throws Exception {
+        Method method = builderClass.getMethod(methodName, parameterType);
+        method.invoke(builder, value);
+    }
+
+    private static void copyIntProperty(
+            Object source, Object builder, Class<?> builderClass,
+            String getterName, String setterName) {
+        try {
+            Object value = source.getClass().getMethod(getterName).invoke(source);
+            if (value instanceof Integer) {
+                builderClass.getMethod(setterName, int.class).invoke(builder, ((Integer) value).intValue());
+            }
+        } catch (NoSuchMethodException ignored) {
+            // The field was introduced on a later Android release.
         } catch (Throwable error) {
-            Slog.w(TAG, "Could not create host AttributionSource: " + error);
+            Slog.d(TAG, "Optional AttributionSource field " + getterName + " was not copied");
+        }
+    }
+
+    private static Object normalizeWithAccessibleFields(Object source, int uid, String packageName) {
+        if (source == null) return null;
+        try {
+            Field stateField = findField(source.getClass(), "mAttributionSourceState");
+            Object state = source;
+            if (stateField != null) {
+                stateField.setAccessible(true);
+                state = stateField.get(source);
+            }
+            if (state == null) return source;
+
+            Field uidField = findField(state.getClass(), "uid");
+            Field packageField = findField(state.getClass(), "packageName");
+            if (uidField != null) {
+                uidField.setAccessible(true);
+                uidField.setInt(state, uid);
+            }
+            if (packageField != null) {
+                packageField.setAccessible(true);
+                packageField.set(state, packageName);
+            }
+            Slog.w(TAG, "AttributionSource Builder unavailable; accessible-field fallback applied");
+        } catch (Throwable error) {
+            Slog.e(TAG, "Could not normalize AttributionSource fallback", error);
+        }
+        return source;
+    }
+
+    private static void fixAttributionSourceInBundle(Bundle bundle, boolean virtualProvider) {
+        for (String key : bundle.keySet()) {
+            try {
+                Object value = bundle.get(key);
+                if (value == null) continue;
+                if (isAttributionSource(value)) {
+                    Object normalized = normalizeForProvider(value, virtualProvider);
+                    if (normalized instanceof Parcelable) {
+                        bundle.putParcelable(key, (Parcelable) normalized);
+                    }
+                } else if (value instanceof Bundle) {
+                    fixAttributionSourceInBundle((Bundle) value, virtualProvider);
+                }
+            } catch (Throwable error) {
+                Slog.w(TAG, "Could not normalize AttributionSource in Bundle key " + key, error);
+            }
+        }
+    }
+
+    private static boolean isAttributionSource(Object value) {
+        return value != null
+                && "android.content.AttributionSource".equals(value.getClass().getName());
+    }
+
+    private static Object invokeNoArgs(Object receiver, String methodName) {
+        try {
+            return receiver.getClass().getMethod(methodName).invoke(receiver);
+        } catch (Throwable ignored) {
             return null;
         }
     }
 
-    public static void fixAttributionSourceUid(Object attributionSource) {
+    private static String stringValue(Object value) {
+        return value instanceof String ? (String) value : null;
+    }
+
+    private static int currentVirtualUid() {
         try {
-            if (attributionSource == null) return;
-
-            int hostUid = BlackBoxCore.getHostUid();
-            String hostPackage = BlackBoxCore.getHostPkg();
-            Class<?> sourceClass = attributionSource.getClass();
-
-            java.lang.reflect.Field stateField = findField(
-                    sourceClass, "mAttributionSourceState");
-            Object state = stateField == null ? attributionSource : stateField.get(attributionSource);
-            if (state == null) return;
-
-            java.lang.reflect.Field uidField = findField(state.getClass(), "uid");
-            java.lang.reflect.Field packageField = findField(state.getClass(), "packageName");
-            boolean changed = false;
-
-            if (uidField != null) {
-                uidField.setAccessible(true);
-                int oldUid = uidField.getInt(state);
-                uidField.setInt(state, hostUid);
-                changed = true;
-                if (oldUid != hostUid) {
-                    Slog.d(TAG, "Normalized AttributionSource UID " + oldUid + " -> " + hostUid);
-                }
-            }
-
-            if (packageField != null) {
-                packageField.setAccessible(true);
-                packageField.set(state, hostPackage);
-                changed = true;
-            }
-
-            if (!changed) {
-                // Older Android releases may expose the source fields directly.
-                java.lang.reflect.Field legacyUid = findField(sourceClass, "mUid");
-                java.lang.reflect.Field legacyPackage = findField(sourceClass, "mPackageName");
-                if (legacyUid != null) {
-                    legacyUid.setAccessible(true);
-                    legacyUid.setInt(attributionSource, hostUid);
-                }
-                if (legacyPackage != null) {
-                    legacyPackage.setAccessible(true);
-                    legacyPackage.set(attributionSource, hostPackage);
-                }
-            }
-        } catch (Throwable error) {
-            Slog.w(TAG, "Error normalizing AttributionSource: " + error);
+            return BActivityThread.getBUid();
+        } catch (Throwable ignored) {
+            return -1;
         }
     }
 
-    private static java.lang.reflect.Field findField(Class<?> type, String fieldName) {
+    private static String currentVirtualPackage() {
+        try {
+            return BActivityThread.getAppPackageName();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isVirtualUid(int uid) {
+        return uid > Process.FIRST_APPLICATION_UID && uid <= Process.LAST_APPLICATION_UID;
+    }
+
+    private static Field findField(Class<?> type, String fieldName) {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             try {
                 return current.getDeclaredField(fieldName);
             } catch (NoSuchFieldException ignored) {
-                // Continue through the framework class hierarchy.
+                // Search the next superclass.
             }
         }
         return null;
     }
+}
 """
-    content = content[:start] + replacement + content[end:]
+    write(path, replacement)
+    patch_attribution_source_constructor_proxy()
+    patch_content_provider_stub_identity()
+    patch_content_provider_identity_routing()
 
-    if "myAttributionSource" not in content:
-        raise RuntimeError("Host AttributionSource reconstruction was not inserted")
-    if "Normalized AttributionSource UID" not in content:
-        raise RuntimeError("AttributionSource UID diagnostics were not inserted")
+
+def patch_attribution_source_constructor_proxy() -> None:
+    path = BASE / "fake/service/IAttributionSourceProxy.java"
+    content = read(path)
+    replacement = """package top.niunaijun.blackbox.fake.service;
+
+import java.lang.reflect.Method;
+
+import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
+import top.niunaijun.blackbox.fake.hook.MethodHook;
+import top.niunaijun.blackbox.fake.hook.ProxyMethod;
+import top.niunaijun.blackbox.utils.AttributionSourceUtils;
+import top.niunaijun.blackbox.utils.Slog;
+
+public class IAttributionSourceProxy extends ClassInvocationStub {
+    public static final String TAG = "IAttributionSourceProxy";
+
+    public IAttributionSourceProxy() {
+        super();
+    }
+
+    @Override
+    protected Object getWho() {
+        return null;
+    }
+
+    @Override
+    protected void inject(Object base, Object proxy) {
+        Slog.d(TAG, "AttributionSource constructor proxy initialized");
+    }
+
+    @Override
+    public boolean isBadEnv() {
+        return false;
+    }
+
+    @ProxyMethod("AttributionSource")
+    public static class AttributionSourceConstructor extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            String tag = null;
+            Object next = null;
+            if (args != null) {
+                if (args.length > 2 && args[2] instanceof String) {
+                    tag = (String) args[2];
+                }
+                if (args.length > 3) {
+                    next = args[3];
+                }
+            }
+            Object source = AttributionSourceUtils.createAttributionSourceForCurrentProcess(tag, next);
+            return source != null ? source : method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("fromParcel")
+    public static class FromParcel extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            // Keep the UID/package chain encoded in the parcel. The provider-aware
+            // ContentProviderStub normalizes it only after destination is known.
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("enforceCallingUid")
+    public static class EnforceCallingUid extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("enforceCallingUidAndPid")
+    public static class EnforceCallingUidAndPid extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            return method.invoke(who, args);
+        }
+    }
+}
+"""
+    write(path, replacement)
+
+
+def patch_content_provider_stub_identity() -> None:
+    path = BASE / "fake/service/context/providers/ContentProviderStub.java"
+    content = read(path)
+    content = replace_once(
+        content,
+        "    private String mAppPkg;\\n",
+        "    private String mAppPkg;\\n    private boolean mVirtualProvider;\\n",
+        "Track virtual versus host ContentProvider identity",
+    )
+    old_wrapper = """    public IInterface wrapper(final IInterface contentProviderProxy, final String appPkg) {
+        mBase = contentProviderProxy;
+        mAppPkg = appPkg;
+        injectHook();
+        return (IInterface) getProxyInvocation();
+    }
+"""
+    new_wrapper = """    public IInterface wrapper(final IInterface contentProviderProxy, final String appPkg) {
+        return wrapper(contentProviderProxy, appPkg, false);
+    }
+
+    public IInterface wrapper(
+            final IInterface contentProviderProxy, final String appPkg, final boolean virtualProvider) {
+        mBase = contentProviderProxy;
+        mAppPkg = appPkg;
+        mVirtualProvider = virtualProvider;
+        injectHook();
+        return (IInterface) getProxyInvocation();
+    }
+"""
+    content = replace_once(content, old_wrapper, new_wrapper, "Add provider-kind wrapper overload")
+    old_normalizer = "AttributionSourceUtils.fixAttributionSourceInArgs(args);"
+    if content.count(old_normalizer) != 2:
+        raise RuntimeError("Expected two provider-aware AttributionSource normalization calls")
+    content = content.replace(
+        old_normalizer,
+        "AttributionSourceUtils.fixAttributionSourceInArgs(args, mVirtualProvider);",
+    )
+
+    start_marker = "    private void fixAttributionSourceUid(Object attributionSource) {"
+    end_marker = "\\n    @Override\\n    public boolean isBadEnv()"
+    start = content.find(start_marker)
+    end = content.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError("Could not locate legacy ContentProviderStub UID mutator")
+    content = content[:start] + content[end:]
+    if "mVirtualProvider" not in content or "setAccessible(true)" in content:
+        raise RuntimeError("Legacy per-provider UID field mutation remains")
     write(path, content)
+
+
+def patch_content_provider_identity_routing() -> None:
+    path = BASE / "fake/service/IContentProviderProxy.java"
+    content = read(path)
+    old = "AttributionSourceUtils.fixAttributionSourceInArgs(args);"
+    count = content.count(old)
+    if count < 1:
+        raise RuntimeError("Expected the generic IContentProvider AttributionSource hooks")
+    content = content.replace(
+        old,
+        "// Identity normalization is handled by ContentProviderStub with destination context.",
+    )
+    content = content.replace("import top.niunaijun.blackbox.utils.AttributionSourceUtils;\\n", "")
+    write(path, content)
+
+    delegate_path = BASE / "fake/delegate/ContentProviderDelegate.java"
+    delegate = read(delegate_path)
+    if "import top.niunaijun.blackbox.app.BActivityThread;\\n" not in delegate:
+        delegate = replace_once(
+            delegate,
+            "import top.niunaijun.blackbox.BlackBoxCore;\\n",
+            "import top.niunaijun.blackbox.BlackBoxCore;\\n"
+            "import top.niunaijun.blackbox.app.BActivityThread;\\n"
+            "import android.content.pm.ProviderInfo;\\n",
+            "Import provider ownership metadata",
+        )
+    delegate = replace_once(
+        delegate,
+        "bContentProvider = new ContentProviderStub().wrapper(iInterface, BlackBoxCore.getHostPkg());",
+        "bContentProvider = new ContentProviderStub().wrapper(iInterface, getCallerPackageName(), false);",
+        "Mark real/external ContentProvider wrappers as host identity",
+    )
+    delegate = replace_once(
+        delegate,
+        "BRActivityThreadProviderClientRecordP.get(value)._set_mProvider(new ContentProviderStub().wrapper(iInterface, BlackBoxCore.getHostPkg()));",
+        "BRActivityThreadProviderClientRecordP.get(value)._set_mProvider("
+        "new ContentProviderStub().wrapper(iInterface, getCallerPackageName(), isVirtualProvider(providerName)));",
+        "Classify providers discovered in ActivityThread provider map",
+    )
+    helper_marker = "    public static void clearSettingProvider() {"
+    helpers = """    private static String getCallerPackageName() {
+        String packageName = BActivityThread.getAppPackageName();
+        return packageName == null ? BlackBoxCore.getHostPkg() : packageName;
+    }
+
+    private static boolean isVirtualProvider(String authority) {
+        if (authority == null) return false;
+        ProviderInfo providerInfo = BlackBoxCore.getBPackageManager().resolveContentProvider(
+                authority, 0, BActivityThread.getUserId());
+        return providerInfo != null;
+    }
+
+"""
+    if helper_marker not in delegate:
+        raise RuntimeError("Could not locate ContentProviderDelegate helper insertion point")
+    delegate = replace_once(delegate, helper_marker, helpers + helper_marker,
+            "Add provider identity classification")
+    write(delegate_path, delegate)
+
+    activity_path = BASE / "fake/service/IActivityManagerProxy.java"
+    activity = read(activity_path)
+    old_null = """                    if (providerInfo == null) {
+                        
+                        return null;
+                    }"""
+    new_null = """                    if (providerInfo == null) {
+                        if (isGoogleProviderAuthority((String) auth)) {
+                            // Fall back to an installed real/system provider only when
+                            // no provider for this authority exists in the virtual package index.
+                            args[getUserIndex()] = BlackBoxCore.getHostUserId();
+                            content = method.invoke(who, args);
+                            if (content != null) {
+                                ContentProviderDelegate.update(content, (String) auth);
+                            }
+                            return content;
+                        }
+                        return null;
+                    }"""
+    activity = replace_once(activity, old_null, new_null,
+            "Fall back to real Google provider only when no virtual provider exists")
+    old_wrapper = """                    content = method.invoke(who, args);
+                    Reflector.with(content).field("info").set(providerInfo);
+                    Reflector.with(content)
+                            .field("provider")
+                            .set(
+                                    new ContentProviderStub()
+                                            .wrapper(
+                                                    BRContentProviderNative.get().asInterface(providerBinder),
+                                                    providerInfo.packageName));"""
+    new_wrapper = """                    content = method.invoke(who, args);
+                    Reflector.with(content).field("info").set(providerInfo);
+                    String callerPackage = BActivityThread.getAppPackageName();
+                    if (callerPackage == null) callerPackage = BlackBoxCore.getHostPkg();
+                    Reflector.with(content)
+                            .field("provider")
+                            .set(
+                                    new ContentProviderStub()
+                                            .wrapper(
+                                                    BRContentProviderNative.get().asInterface(providerBinder),
+                                                    callerPackage,
+                                                    true));"""
+    activity = replace_once(activity, old_wrapper, new_wrapper,
+            "Mark the virtual package-manager provider as virtual")
+    helper_marker = "        protected int getAuthIndex() {"
+    helper = """        private boolean isGoogleProviderAuthority(String authority) {
+            return authority != null && (
+                    authority.equals("com.google.settings")
+                    || authority.equals("com.android.vending")
+                    || authority.startsWith("com.android.vending.")
+                    || authority.equals("com.google.android.gms")
+                    || authority.startsWith("com.google.android.gms.")
+                    || authority.equals("com.google.android.gsf")
+                    || authority.startsWith("com.google.android.gsf.")
+                    || authority.equals("com.google.android.chimera"));
+        }
+
+"""
+    activity = replace_once(activity, helper_marker, helper + helper_marker,
+            "Add Google provider authority fallback classifier")
+    write(activity_path, activity)
 
 
 def patch_google_system_account_manager_bridge() -> None:
     path = BASE / "fake/service/IAccountManagerProxy.java"
     content = read(path)
-
-    for marker, import_line in (
-        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
-         "import top.niunaijun.blackbox.BlackBoxCore;\n"),
-        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
-         "import top.niunaijun.blackbox.app.BActivityThread;\n"),
-        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
-         "import top.niunaijun.blackbox.core.GmsCore;\n"),
-        ("import top.niunaijun.blackbox.fake.frameworks.BAccountManager;\n",
-         "import top.niunaijun.blackbox.utils.MethodParameterUtils;\n"),
-    ):
-        if import_line not in content:
-            content = replace_once(content, marker, marker + import_line, "Add system account bridge import")
-
-    old = """    @Override
+    expected = """    @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         Slog.d(TAG, "call " + method.getName());
         return super.invoke(proxy, method, args);
     }
 """
-    new = """    private static boolean isGoogleAccountProcess(String packageName, String processName) {
-        if (GmsCore.isGoogleAppOrService(packageName)) {
-            return true;
-        }
-        if (processName == null) {
-            return false;
-        }
+    if expected not in content:
+        raise RuntimeError("IAccountManagerProxy is not using the native virtual BAccountManager handlers")
+    forbidden = (
+        "shouldUseSystemAccountManager",
+        "Forwarding Google AccountManager call to Android system service",
+        "AccountManager route package=",
+    )
+    if any(fragment in content for fragment in forbidden):
+        raise RuntimeError("A system AccountManager bridge would split virtual Google accounts")
+    # Keep upstream per-method hooks: they all dispatch to BAccountManagerService.
+    write(path, content)
 
-        // Secondary processes such as com.android.vending:background and
-        // com.google.android.gms.unstable retain their owning package here.
-        String candidate = processName;
-        int colon = candidate.indexOf(':');
-        if (colon >= 0) {
-            candidate = candidate.substring(0, colon);
-        }
-        if (GmsCore.isGoogleAppOrService(candidate)) {
-            return true;
-        }
-        return candidate.startsWith("com.android.vending.")
-                || candidate.startsWith("com.google.android.gms.")
-                || candidate.startsWith("com.google.android.gsf.");
-    }
 
-    private static boolean shouldUseSystemAccountManager() {
-        String packageName = BActivityThread.getAppPackageName();
-        String processName = BActivityThread.getAppProcessName();
-        boolean useSystem = isGoogleAccountProcess(packageName, processName);
-        Slog.d(TAG, "AccountManager route package=" + packageName
-                + " process=" + processName + " useSystem=" + useSystem);
-        return useSystem;
-    }
+def patch_virtual_account_get_all() -> None:
+    path = BASE / "core/system/accounts/BAccountManagerService.java"
+    content = read(path)
+    old = "                if (account.account.type.equals(accountType)) {"
+    new = "                if (accountType == null || account.account.type.equals(accountType)) {"
+    content = replace_once(content, old, new,
+            "Make getAccountsAsUser(null) enumerate all virtual account types")
+    write(path, content)
 
-    @Override
-    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-        Slog.d(TAG, "call " + method.getName());
 
-        if (shouldUseSystemAccountManager()) {
-            // Google Play services and Play Store must ask Android's real
-            // AccountManagerService to invoke an authenticator. Calling the
-            // IAccountAuthenticator Binder directly from this app UID fails
-            // Android 16's ACCOUNT_MANAGER signature-permission enforcement.
-            MethodParameterUtils.replaceFirstUid(args);
-            MethodParameterUtils.replaceAllAppPkg(args);
+def patch_install_component_index_refresh() -> None:
+    path = BASE / "core/system/pm/BPackageManagerService.java"
+    content = read(path)
+    old = """            mComponentResolver.removeAllComponents(bPackageSettings.pkg);
+            mComponentResolver.addAllComponents(bPackageSettings.pkg);
+            mSettings.scanPackage(aPackage.packageName);
+            onPackageInstalled(bPackageSettings.pkg.packageName, userId);"""
+    new = """            // scanPackage() can replace BPackageSettings.pkg after a system
+            // package update/reInstallBySystem(). Rebuild the resolver from the
+            // object currently stored in mPackages, not the pre-scan instance.
+            mSettings.scanPackage(aPackage.packageName);
+            synchronized (mPackages) {
+                BPackageSettings installedSettings = mPackages.get(aPackage.packageName);
+                if (installedSettings == null || installedSettings.pkg == null) {
+                    throw new IllegalStateException(
+                            "Package settings disappeared after scan: " + aPackage.packageName);
+                }
+                if (bPackageSettings.pkg != null) {
+                    mComponentResolver.removeAllComponents(bPackageSettings.pkg);
+                }
+                if (installedSettings.pkg != bPackageSettings.pkg) {
+                    mComponentResolver.removeAllComponents(installedSettings.pkg);
+                }
+                mComponentResolver.addAllComponents(installedSettings.pkg);
+            }
+            onPackageInstalled(aPackage.packageName, userId);"""
+    content = replace_once(content, old, new,
+            "Rebuild component resolver after Settings scan/reinstall")
+    write(path, content)
 
-            String methodName = method.getName();
-            if ("getAuthenticatorTypes".equals(methodName) || methodName.endsWith("AsUser")) {
-                if (args != null) {
-                    for (int i = 0; i < args.length; i++) {
-                        if (args[i] instanceof Integer
-                                && ((Integer) args[i]) == BActivityThread.getUserId()) {
-                            args[i] = BlackBoxCore.getHostUserId();
-                        }
-                    }
+
+def patch_android16_hidden_api_bypass_bootstrap() -> None:
+    path = BASE / "BlackBoxCore.java"
+    content = read(path)
+    old = """        if(!NativeCore.disableHiddenApi()){
+            try {
+                Reflection.unseal(context);
+            } catch (Throwable t) {
+                Slog.w(TAG, "Reflection.unseal failed: " + t.getMessage());
+            }
+        }"""
+    new = """        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+            if (!NativeCore.disableHiddenApi()) {
+                try {
+                    Reflection.unseal(context);
+                } catch (Throwable t) {
+                    Slog.w(TAG, "Reflection.unseal failed: " + t.getMessage());
                 }
             }
-
-            Slog.i(TAG, "Forwarding Google AccountManager call to Android system service: "
-                    + methodName);
-            try {
-                return method.invoke(getBase(), args);
-            } catch (java.lang.reflect.InvocationTargetException error) {
-                throw error.getCause();
-            }
-        }
-
-        return super.invoke(proxy, method, args);
-    }
-"""
-    content = replace_once(content, old, new, "Route Google account calls through Android AccountManagerService")
-    if "ACCOUNT_MANAGER signature-permission enforcement" not in content:
-        raise RuntimeError("Google system AccountManager bridge diagnostics missing")
+        } else {
+            // Clone Studio invokes LSPosed HiddenApiBypass in the host
+            // Application attachBaseContext in every process. Avoid the obsolete
+            // libart symbol lookup on Android 9 and newer.
+            Slog.i(TAG, "Skipping legacy native Hidden API bypass after application bootstrap");
+        }"""
+    content = replace_once(content, old, new,
+            "Skip legacy native Hidden API bypass on Android P and newer")
     write(path, content)
 
 
 def patch_broadcast_user_routing() -> None:
     path = BASE / "fake/service/IActivityManagerProxy.java"
     content = read(path)
-
     class_marker = "    public static class BroadcastIntent extends MethodHook {"
     hook_marker = "        protected Object hook(Object who, Method method, Object[] args) throws Throwable {"
     helper_marker = "        int getIntentIndex(Object[] args) {"
-    loop_marker = "            for (int i = 0; i < args.length; i++) {"
-
     class_start = content.find(class_marker)
     hook_start = content.find(hook_marker, class_start)
     helper_start = content.find(helper_marker, hook_start)
     if class_start < 0 or hook_start < 0 or helper_start < 0:
         raise RuntimeError("Could not locate the BroadcastIntent hook body")
 
-    hook_body = content[hook_start:helper_start]
-    if hook_body.count(loop_marker) != 1:
-        raise RuntimeError("BroadcastIntent hook loop marker is not unique")
-    loop_start = content.find(loop_marker, hook_start)
-    if loop_start < 0 or loop_start >= helper_start:
-        raise RuntimeError("Could not locate the BroadcastIntent hook loop")
+    old_loader = "proxyIntent.setExtrasClassLoader(BActivityThread.getApplication().getClassLoader());"
+    new_loader = "proxyIntent.setExtrasClassLoader(getBroadcastExtrasClassLoader());"
+    content = replace_once(content, old_loader, new_loader,
+            "Avoid dereferencing Application before bindApplication completes")
 
     host_user_routing = """            // Virtual broadcasts were already routed to the requested BlackBox
             // profile above. The host Binder call must use the real Android
@@ -1218,12 +1574,53 @@ def patch_broadcast_user_routing() -> None:
             }
 
 """
-    content = content[:loop_start] + host_user_routing + content[loop_start:]
+    if "Virtual broadcasts were already routed" not in content:
+        loop_marker = "            for (int i = 0; i < args.length; i++) {"
+        loop_start = content.find(loop_marker, hook_start)
+        if loop_start < 0 or loop_start >= helper_start:
+            raise RuntimeError("Could not locate BroadcastIntent host-user routing point")
+        content = content[:loop_start] + host_user_routing + content[loop_start:]
+
+    helper_marker = "        int getIntentIndex(Object[] args) {"
+    classloader_helper = """        private ClassLoader getBroadcastExtrasClassLoader() {
+            android.app.Application application = BActivityThread.getApplication();
+            if (application != null) {
+                ClassLoader appClassLoader = application.getClassLoader();
+                if (appClassLoader != null) return appClassLoader;
+            }
+
+            // handleBindApplication can call sendBroadcast from Application.attachBaseContext.
+            // In that interval, the LoadedApk is already available while Application is null.
+            try {
+                Object loadedApk = BActivityThread.currentActivityThread().getPackageInfo();
+                if (loadedApk != null) {
+                    Method getter = loadedApk.getClass().getMethod("getClassLoader");
+                    Object value = getter.invoke(loadedApk);
+                    if (value instanceof ClassLoader) return (ClassLoader) value;
+                }
+            } catch (Throwable error) {
+                Slog.w(TAG, "LoadedApk classloader is not available during early broadcast", error);
+            }
+
+            ClassLoader threadClassLoader = Thread.currentThread().getContextClassLoader();
+            if (threadClassLoader != null) return threadClassLoader;
+
+            ClassLoader hostClassLoader = BlackBoxCore.getContext().getClassLoader();
+            return hostClassLoader != null ? hostClassLoader : ClassLoader.getSystemClassLoader();
+        }
+
+"""
+    if "getBroadcastExtrasClassLoader()" not in content:
+        raise RuntimeError("BroadcastIntent classloader replacement was not applied")
+    if "private ClassLoader getBroadcastExtrasClassLoader()" not in content:
+        content = replace_once(content, helper_marker, classloader_helper + helper_marker,
+                "Add early-bind-safe broadcast classloader fallback")
     write(path, content)
 
 
 
-def main() -> int:
+
+ef main() -> int:
     try:
         patch_crash_handlers()
         patch_gms_proxy()
@@ -1241,14 +1638,19 @@ def main() -> int:
         patch_virtual_account_authenticator_binding()
         patch_android16_attribution_source_state()
         patch_google_system_account_manager_bridge()
+        patch_virtual_account_get_all()
+        patch_install_component_index_refresh()
+        patch_android16_hidden_api_bypass_bootstrap()
         patch_broadcast_user_routing()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
             "virtual Google providers and authentic package metadata, declared "
             "Application fallback with a valid base context, virtual account "
-            "authenticator binding, Android 16 host AttributionSource routing, "
-            "system-mediated Google accounts, Suno Firebase registrar isolation, "
-            "host-user broadcast routing, transparent GMS calls, and complete "
+            "authenticator binding, provider-aware Android 16 AttributionSource identity, "
+            "virtual-only Google accounts, strict provider process ownership, "
+            "post-install component resolver refresh, early hidden-API bootstrap, "
+            "safe early-broadcast classloader fallback, host-user broadcast routing, "
+            "transparent GMS calls, and complete "
             "split/native-library import."
         )
         return 0

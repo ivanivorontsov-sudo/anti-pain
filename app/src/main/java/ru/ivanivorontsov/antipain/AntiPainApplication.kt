@@ -2,6 +2,8 @@ package ru.ivanivorontsov.antipain
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 import android.util.Log
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.app.configuration.ClientConfiguration
@@ -14,6 +16,19 @@ import top.niunaijun.blackbox.app.configuration.ClientConfiguration
  */
 class AntiPainApplication : Application() {
     override fun attachBaseContext(base: Context) {
+        // This runs in the main process and every BlackBox child process.
+        // Exemptions must be installed before BlackBox performs hidden reflection.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                if (HiddenApiBypass.setHiddenApiExemptions("")) {
+                    Log.i(TAG, "Hidden API bypass initialized before virtual-engine hooks")
+                } else {
+                    Log.e(TAG, "HiddenApiBypass.setHiddenApiExemptions returned false")
+                }
+            } catch (error: Throwable) {
+                Log.e(TAG, "Hidden API bootstrap failed before virtual-engine hooks", error)
+            }
+        }
         super.attachBaseContext(base)
         runCatching {
             BlackBoxCore.get().doAttachBaseContext(
