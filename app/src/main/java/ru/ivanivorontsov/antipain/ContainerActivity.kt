@@ -3,6 +3,7 @@ package ru.ivanivorontsov.antipain
 import android.content.Intent
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -17,6 +18,7 @@ import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
@@ -32,6 +34,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.niunaijun.blackbox.BlackBoxCore
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
@@ -46,6 +49,26 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
     private lateinit var googleServicesButton: MaterialButton
+    private lateinit var exportBackupButton: MaterialButton
+    private lateinit var importBackupButton: MaterialButton
+
+    private var pendingBackupPassword: CharArray? = null
+
+    private val createBackupDocument =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            val password = pendingBackupPassword
+            pendingBackupPassword = null
+            if (uri == null) {
+                password?.fill('\\u0000')
+            } else if (password != null) {
+                exportProfileBackup(uri, password)
+            }
+        }
+
+    private val openBackupDocument =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) askImportPassword { password -> readProfileBackup(uri, password) }
+        }
 
     private var googleServicesSupportedOnDevice = false
     private var googleServicesInstalledInProfile = false
@@ -54,6 +77,17 @@ class ContainerActivity : AppCompatActivity() {
     private var refreshing = false
     private var pendingPackage: String? = null
     private var pendingImportHandled = false
+
+    private data class RestoreSummary(
+        val createdSpaces: Int,
+        val installedApps: Int,
+        val alreadyInstalledApps: Int,
+        val unavailableApps: Int,
+        val failedApps: Int,
+        val restoredGoogleSets: Int,
+        val skippedGoogleSets: Int,
+        val failedSpaces: Int,
+    )
 
     private data class VirtualApp(
         val packageName: String,
@@ -72,6 +106,12 @@ class ContainerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshScreen()
+    }
+
+    override fun onDestroy() {
+        pendingBackupPassword?.fill('\\u0000')
+        pendingBackupPassword = null
+        super.onDestroy()
     }
 
     private fun buildScreen() {
@@ -136,6 +176,35 @@ class ContainerActivity : AppCompatActivity() {
         actions.addView(addAppsButton)
         actions.addView(newSpaceButton)
         column.addView(actions, matchWidth(top = 12))
+
+        val backupActions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        exportBackupButton = actionButton(R.string.container_backup_export).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginEnd = dp(6)
+            }
+            isEnabled = false
+            setOnClickListener { askExportPassword() }
+        }
+        importBackupButton = actionButton(R.string.container_backup_import).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                marginStart = dp(6)
+            }
+            isEnabled = false
+            setOnClickListener {
+                openBackupDocument.launch(arrayOf("application/octet-stream", "*/*"))
+            }
+        }
+        backupActions.addView(exportBackupButton)
+        backupActions.addView(importBackupButton)
+        column.addView(backupActions, matchWidth(top = 8))
+        column.addView(TextView(this).apply {
+            setTextAppearance(R.style.Text_AntiPainClone_Caption)
+            text = getString(R.string.container_backup_hint)
+            setPadding(0, dp(4), 0, dp(4))
+        }, matchWidth())
 
         googleServicesButton = actionButton(R.string.container_google_services).apply {
             setOnClickListener { connectGoogleServices() }
@@ -229,6 +298,8 @@ class ContainerActivity : AppCompatActivity() {
                 statusText.text = getString(R.string.container_status_ready)
                 addAppsButton.isEnabled = true
                 newSpaceButton.isEnabled = true
+                exportBackupButton.isEnabled = true
+                importBackupButton.isEnabled = true
                 googleServicesSupportedOnDevice = state.googleServicesSupported
                 googleServicesInstalledInProfile = state.googleServicesInstalled
                 googleServicesButton.visibility = View.VISIBLE
@@ -252,6 +323,8 @@ class ContainerActivity : AppCompatActivity() {
                 appsHost.removeAllViews()
                 addAppsButton.isEnabled = false
                 newSpaceButton.isEnabled = false
+                exportBackupButton.isEnabled = false
+                importBackupButton.isEnabled = false
                 googleServicesButton.visibility = View.VISIBLE
                 googleServicesButton.isEnabled = false
                 googleServicesButton.setText(R.string.container_google_services_missing)
@@ -267,6 +340,347 @@ class ContainerActivity : AppCompatActivity() {
         val googleServicesSupported: Boolean,
         val googleServicesInstalled: Boolean,
     )
+
+    private fun askExportPassword() {
+        val passwordInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
+            setSingleLine(true)
+        }
+        val confirmInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_confirm)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
+            setSingleLine(true)
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), 0)
+            addView(passwordInput, matchWidth())
+            addView(confirmInput, matchWidth(top = 8))
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_export_title)
+            .setMessage(R.string.container_backup_password_help)
+            .setView(fields)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_continue, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = passwordInput.text?.toString().orEmpty()
+                when {
+                    value.length < ProfileBackupCodec.MIN_PASSWORD_LENGTH ->
+                        toast(getString(R.string.container_backup_password_short))
+                    value != confirmInput.text?.toString().orEmpty() ->
+                        toast(getString(R.string.container_backup_password_mismatch))
+                    else -> {
+                        pendingBackupPassword = value.toCharArray()
+                        passwordInput.text?.clear()
+                        confirmInput.text?.clear()
+                        dialog.dismiss()
+                        createBackupDocument.launch("virtual-spaces.apbackup")
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun askImportPassword(onPassword: (CharArray) -> Unit) {
+        val passwordInput = EditText(this).apply {
+            hint = getString(R.string.container_backup_password_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(ProfileBackupCodec.MAX_PASSWORD_LENGTH))
+            setSingleLine(true)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_import_title)
+            .setMessage(R.string.container_backup_import_help)
+            .setView(passwordInput)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_continue, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = passwordInput.text?.toString().orEmpty()
+                if (value.length < ProfileBackupCodec.MIN_PASSWORD_LENGTH) {
+                    toast(getString(R.string.container_backup_password_short))
+                } else {
+                    val password = value.toCharArray()
+                    passwordInput.text?.clear()
+                    dialog.dismiss()
+                    onPassword(password)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun exportProfileBackup(uri: android.net.Uri, password: CharArray) {
+        lifecycleScope.launch {
+            val error = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val core = BlackBoxCore.get()
+                        val ids = core.getUsers()
+                            .map { it.id }
+                            .filter { it >= 0 }
+                            .distinct()
+                            .sorted()
+                            .ifEmpty { listOf(0) }
+                        val profiles = ids.map { id ->
+                            val packages = core.getInstalledApplications(0, id)
+                                .orEmpty()
+                                .mapNotNull { it.packageName }
+                                .filter { it != packageName }
+                                .distinct()
+                                .sorted()
+                            VirtualProfileBackup(
+                                sourceProfileId = id,
+                                name = if (id == 0) {
+                                    getString(R.string.container_main_space)
+                                } else {
+                                    getString(R.string.container_space_number, id + 1)
+                                },
+                                packages = packages,
+                                googleServicesInstalled = runCatching {
+                                    core.isInstallGms(id)
+                                }.getOrDefault(false),
+                            )
+                        }
+                        val bytes = ProfileBackupCodec.encode(profiles, password)
+                        try {
+                            val output = contentResolver.openOutputStream(uri, "wt")
+                                ?: throw IllegalStateException("BACKUP_OUTPUT_UNAVAILABLE")
+                            output.use { it.write(bytes) }
+                        } finally {
+                            bytes.fill(0)
+                        }
+                    }.exceptionOrNull()
+                }
+            } finally {
+                password.fill('\\u0000')
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (error == null) {
+                toast(getString(R.string.container_backup_export_success))
+            } else {
+                toast(getString(R.string.container_backup_export_failed))
+            }
+        }
+    }
+
+    private fun readProfileBackup(uri: android.net.Uri, password: CharArray) {
+        lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val input = contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("BACKUP_INPUT_UNAVAILABLE")
+                        val bytes = input.use { stream ->
+                            val output = ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val count = stream.read(buffer)
+                                if (count < 0) break
+                                total += count
+                                require(total <= ProfileBackupCodec.MAX_FILE_SIZE_BYTES) {
+                                    "BACKUP_TOO_LARGE"
+                                }
+                                output.write(buffer, 0, count)
+                            }
+                            output.toByteArray()
+                        }
+                        try {
+                            val profiles = ProfileBackupCodec.decode(bytes, password)
+                            val available = AppRepository(this@ContainerActivity)
+                                .listInstalledApps()
+                                .associateBy { it.packageName }
+                            profiles to available
+                        } finally {
+                            bytes.fill(0)
+                        }
+                    }
+                }
+            } finally {
+                password.fill('\\u0000')
+            }
+            if (isFinishing || isDestroyed) return@launch
+            result.onSuccess { (profiles, available) ->
+                showRestorePreview(profiles, available)
+            }.onFailure { error ->
+                toast(
+                    if (error.message == "WRONG_PASSWORD_OR_CORRUPT_BACKUP") {
+                        getString(R.string.container_backup_invalid_password)
+                    } else {
+                        getString(R.string.container_backup_import_failed)
+                    },
+                )
+            }
+        }
+    }
+
+    private fun showRestorePreview(
+        profiles: List<VirtualProfileBackup>,
+        availableApps: Map<String, InstalledApp>,
+    ) {
+        val total = profiles.sumOf { it.packages.size }
+        val available = profiles.sumOf { profile ->
+            profile.packages.count { it in availableApps && it != packageName }
+        }
+        val missing = total - available
+        val gmsProfiles = profiles.count { it.googleServicesInstalled }
+        val details = profiles.sortedBy { it.sourceProfileId }.joinToString(separator = "\\n") { profile ->
+            val title = if (profile.sourceProfileId == 0) {
+                getString(R.string.container_main_space)
+            } else {
+                getString(R.string.container_space_number, profile.sourceProfileId + 1)
+            }
+            "• $title: ${profile.packages.size} приложений" +
+                if (profile.googleServicesInstalled) " · GMS" else ""
+        }
+        val message = getString(
+            R.string.container_backup_preview,
+            profiles.size,
+            total,
+            available,
+            missing,
+            gmsProfiles,
+        ) + "\\n\\n" + details
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_backup_preview_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.container_backup_restore_action) { _, _ ->
+                restoreProfiles(profiles, availableApps)
+            }
+            .show()
+    }
+
+    private fun restoreProfiles(
+        profiles: List<VirtualProfileBackup>,
+        availableApps: Map<String, InstalledApp>,
+    ) {
+        exportBackupButton.isEnabled = false
+        importBackupButton.isEnabled = false
+        addAppsButton.isEnabled = false
+        newSpaceButton.isEnabled = false
+        toast(getString(R.string.container_backup_restore_started))
+        lifecycleScope.launch {
+            val summary = try {
+                withContext(Dispatchers.IO) {
+                    val core = BlackBoxCore.get()
+                    var createdSpaces = 0
+                    var installedApps = 0
+                    var alreadyInstalledApps = 0
+                    var unavailableApps = 0
+                    var failedApps = 0
+                    var restoredGoogleSets = 0
+                    var skippedGoogleSets = 0
+                    var failedSpaces = 0
+
+                    profiles.sortedBy { it.sourceProfileId }.forEach { profile ->
+                        val targetId = if (profile.sourceProfileId == 0) {
+                            0
+                        } else {
+                            val nextId = (core.getUsers().map { it.id }.filter { it >= 0 }.maxOrNull() ?: -1) + 1
+                            val user = runCatching { core.createUser(nextId) }.getOrNull()
+                            if (user == null || user.id < 0) {
+                                failedSpaces++
+                                failedApps += profile.packages.size
+                                return@forEach
+                            }
+                            createdSpaces++
+                            user.id
+                        }
+
+                        if (profile.googleServicesInstalled && !runCatching {
+                                core.isInstallGms(targetId)
+                            }.getOrDefault(false)
+                        ) {
+                            if (!runCatching { core.isSupportGms() }.getOrDefault(false)) {
+                                skippedGoogleSets++
+                            } else {
+                                val gmsResult = runCatching {
+                                    val result = core.installGms(targetId)
+                                    check(result.success && core.isInstallGms(targetId)) {
+                                        result.msg?.takeIf { it.isNotBlank() } ?: "GMS_INSTALL_FAILED"
+                                    }
+                                }
+                                if (gmsResult.isSuccess) restoredGoogleSets++ else skippedGoogleSets++
+                            }
+                        }
+
+                        for (pkg in profile.packages) {
+                            if (pkg == packageName) {
+                                unavailableApps++
+                                continue
+                            }
+                            val app = availableApps[pkg]
+                            if (app == null) {
+                                unavailableApps++
+                                continue
+                            }
+                            try {
+                                if (core.isInstalled(pkg, targetId)) {
+                                    alreadyInstalledApps++
+                                    continue
+                                }
+                                val result = core.installPackageAsUser(File(app.sourceDir), targetId)
+                                check(result.success && core.isInstalled(pkg, targetId)) {
+                                    result.msg?.takeIf { it.isNotBlank() } ?: "APP_INSTALL_FAILED"
+                                }
+                                installedApps++
+                            } catch (_: Exception) {
+                                failedApps++
+                            }
+                        }
+                    }
+
+                    RestoreSummary(
+                        createdSpaces,
+                        installedApps,
+                        alreadyInstalledApps,
+                        unavailableApps,
+                        failedApps,
+                        restoredGoogleSets,
+                        skippedGoogleSets,
+                        failedSpaces,
+                    )
+                }
+            } catch (error: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    showError(error.message ?: getString(R.string.container_backup_import_failed))
+                    refreshScreen()
+                }
+                return@launch
+            }
+
+            if (isFinishing || isDestroyed) return@launch
+            refreshScreen()
+            MaterialAlertDialogBuilder(this@ContainerActivity)
+                .setTitle(R.string.container_backup_restore_done_title)
+                .setMessage(
+                    getString(
+                        R.string.container_backup_restore_done,
+                        summary.createdSpaces,
+                        summary.installedApps,
+                        summary.alreadyInstalledApps,
+                        summary.unavailableApps,
+                        summary.failedApps,
+                        summary.restoredGoogleSets,
+                        summary.skippedGoogleSets,
+                        summary.failedSpaces,
+                    ),
+                )
+                .setPositiveButton(R.string.action_close, null)
+                .show()
+        }
+    }
 
     private fun renderProfiles() {
         profileBar.removeAllViews()

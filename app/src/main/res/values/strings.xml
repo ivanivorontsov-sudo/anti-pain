@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.6.0</string>
+    <string name="version_label">v1.7.0</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
@@ -311,4 +311,26 @@
 
 Попробуй добавить исходное приложение в отдельный профиль Android: там оно устанавливается без изменения APK и сертификата.</string>
     <string name="protected_app_open_container">Открыть контейнер</string>
+
+    <string name="container_backup_export">Экспорт профилей</string>
+    <string name="container_backup_import">Восстановить</string>
+    <string name="container_backup_hint">Сохраняются список приложений и настройки сервисов виртуальных пространств. Данные приложений и входы не копируются.</string>
+    <string name="container_backup_password_hint">Пароль (10–128 символов)</string>
+    <string name="container_backup_password_confirm">Повтори пароль</string>
+    <string name="container_backup_export_title">Создать резервную копию</string>
+    <string name="container_backup_import_title">Открыть резервную копию</string>
+    <string name="container_backup_password_help">Файл будет зашифрован. Сохрани пароль отдельно: без него восстановить резервную копию нельзя.</string>
+    <string name="container_backup_import_help">Введи пароль, заданный при экспорте.</string>
+    <string name="container_backup_password_short">Пароль должен содержать от 10 до 128 символов.</string>
+    <string name="container_backup_password_mismatch">Пароли не совпадают.</string>
+    <string name="container_backup_export_success">Зашифрованная резервная копия сохранена.</string>
+    <string name="container_backup_export_failed">Не удалось сохранить резервную копию.</string>
+    <string name="container_backup_import_failed">Файл повреждён или имеет неподдерживаемый формат.</string>
+    <string name="container_backup_invalid_password">Неверный пароль или файл повреждён.</string>
+    <string name="container_backup_preview_title">Проверь восстановление</string>
+    <string name="container_backup_preview">Пространств: %1$d\nПриложений в списке: %2$d\nДоступно на этом телефоне: %3$d\nНе найдено на этом телефоне: %4$d\nПространств с комплектом Google: %5$d\n\nОсновное пространство будет дополнено отсутствующими приложениями. Для каждого дополнительного пространства будет создано новое. Существующие пространства не удаляются.</string>
+    <string name="container_backup_restore_action">Начать восстановление</string>
+    <string name="container_backup_restore_started">Восстанавливаем пространства и приложения…</string>
+    <string name="container_backup_restore_done_title">Восстановление завершено</string>
+    <string name="container_backup_restore_done">Создано пространств: %1$d\nУстановлено приложений: %2$d\nУже были установлены: %3$d\nНе найдено на телефоне: %4$d\nОшибок установки: %5$d\nКомплектов Google восстановлено: %6$d\nКомплектов пропущено: %7$d\nПространств не создано: %8$d</string>
 </resources>
