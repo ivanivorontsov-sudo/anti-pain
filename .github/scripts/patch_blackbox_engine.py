@@ -1099,9 +1099,36 @@ def patch_google_system_account_manager_bridge() -> None:
         return super.invoke(proxy, method, args);
     }
 """
-    new = """    private static boolean shouldUseSystemAccountManager() {
+    new = """    private static boolean isGoogleAccountProcess(String packageName, String processName) {
+        if (GmsCore.isGoogleAppOrService(packageName)) {
+            return true;
+        }
+        if (processName == null) {
+            return false;
+        }
+
+        // Secondary processes such as com.android.vending:background and
+        // com.google.android.gms.unstable retain their owning package here.
+        String candidate = processName;
+        int colon = candidate.indexOf(':');
+        if (colon >= 0) {
+            candidate = candidate.substring(0, colon);
+        }
+        if (GmsCore.isGoogleAppOrService(candidate)) {
+            return true;
+        }
+        return candidate.startsWith("com.android.vending.")
+                || candidate.startsWith("com.google.android.gms.")
+                || candidate.startsWith("com.google.android.gsf.");
+    }
+
+    private static boolean shouldUseSystemAccountManager() {
         String packageName = BActivityThread.getAppPackageName();
-        return GmsCore.isGoogleAppOrService(packageName);
+        String processName = BActivityThread.getAppProcessName();
+        boolean useSystem = isGoogleAccountProcess(packageName, processName);
+        Slog.d(TAG, "AccountManager route package=" + packageName
+                + " process=" + processName + " useSystem=" + useSystem);
+        return useSystem;
     }
 
     @Override
