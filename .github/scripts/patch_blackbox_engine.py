@@ -1684,8 +1684,8 @@ def patch_agp9_bcore_aidl_list() -> None:
         "android/accounts/IAccountManagerResponse.aidl",
     )
     for entry in entries:
-        old = '            aidlPackagedList "' + entry + '"'
-        new = '            aidlPackagedList.add("' + entry + '")'
+        old = '    aidlPackagedList "' + entry + '"'
+        new = '    aidlPackagedList.add("' + entry + '")'
         content = replace_once(
             content, old, new,
             "Migrate Bcore AIDL packaged-list declaration for AGP 9",
