@@ -69,7 +69,25 @@ jobs:
       - name: Set up Android SDK 37
         uses: android-actions/setup-android@v4
         with:
-          packages: "platform-tools platforms;android-35 platforms;android-36 platforms;android-37 build-tools;35.0.0 build-tools;36.0.0 ndk;29.0.13846066"
+          packages: "platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 build-tools;36.0.0 ndk;29.0.13846066"
+
+      - name: Install Android 17 preview SDK platform
+        shell: bash
+        run: |
+          set -eu
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            echo "Android SDK root was not exported by setup-android."
+            exit 1
+          fi
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          if [[ -z "$SDKMANAGER" ]]; then
+            echo "Could not locate sdkmanager."
+            exit 1
+          fi
+          # Android 17 (API 37) is currently distributed from the Canary channel
+          # under the revisioned platform package name, not platforms;android-37.
+          yes | "$SDKMANAGER" --channel=3 "platforms;android-37.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6

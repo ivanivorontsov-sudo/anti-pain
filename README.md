@@ -123,7 +123,7 @@ Clone Studio не отключает и не обходит Play Integrity, DRM,
 
 Требуются:
 - JDK 21;
-- Android SDK Platform 35, 36 и 37;
+- Android SDK Platform 35/36 и Android 17 API 37.0 из Canary-канала;
 - Build Tools 35.0.0 и 36.0.0;
 - NDK `29.0.13846066`;
 - Gradle Wrapper проекта.
