@@ -123,7 +123,7 @@ class ContainerActivity : AppCompatActivity() {
 
         searchInput = EditText(this).apply {
             hint = getString(R.string.container_search_apps)
-            singleLine = true
+            setSingleLine(true)
             inputType = InputType.TYPE_CLASS_TEXT
             textSize = 15f
             setPadding(dp(16), 0, dp(16), 0)
