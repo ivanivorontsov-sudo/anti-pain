@@ -1058,7 +1058,7 @@ def patch_google_system_account_manager_bridge() -> None:
             // IAccountAuthenticator Binder directly from this app UID fails
             // Android 16's ACCOUNT_MANAGER signature-permission enforcement.
             MethodParameterUtils.replaceFirstUid(args);
-            MethodParameterUtils.replaceLastAppPkg(args);
+            MethodParameterUtils.replaceAllAppPkg(args);
 
             String methodName = method.getName();
             if ("getAuthenticatorTypes".equals(methodName) || methodName.endsWith("AsUser")) {
