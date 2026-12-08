@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Anti-Pain Realme</string>
-    <string name="app_name_initials">КЛ</string>
+    <string name="app_name">Clone Studio</string>
+    <string name="app_name_initials">CS</string>
 
     <!-- Brand / navigation -->
     <string name="brand_tagline">Создавай независимые копии приложений</string>
@@ -104,7 +104,7 @@
     <string name="no_share_target">Нет приложения для отправки файла.</string>
     <string name="install_success">Копия успешно установлена.</string>
     <string name="install_aborted">Установка отменена.</string>
-    <string name="install_unknown_sources_prompt">Сначала разреши приложению «Клонатор» устанавливать неизвестные приложения.</string>
+    <string name="install_unknown_sources_prompt">Сначала разреши приложению «Clone Studio» устанавливать неизвестные приложения.</string>
     <string name="install_failed">Ошибка установки: %1$s</string>
     <string name="install_viewer_missing">Не найден установщик APK: %1$s</string>
     <string name="install_read_error">Не удалось прочитать APK.</string>
@@ -163,7 +163,7 @@
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_about_desc">v1.6.0 • безопасный запуск системных компонентов</string>
-    <string name="settings_dark_only">Клонатор использует тёмную тему.</string>
+    <string name="settings_dark_only">Clone Studio использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
 
@@ -225,8 +225,8 @@
     <string name="about_github">Репозиторий на GitHub</string>
     <string name="about_license">Лицензии</string>
     <string name="about_credits">Авторы и библиотеки</string>
-    <string name="about_license_body">Проект Anti-Pain распространяется по лицензии GNU AGPL-3.0. Основа OpenClone сохранена под исходной лицензией MIT; сторонние библиотеки перечислены в THIRD_PARTY_NOTICES.md.</string>
-    <string name="about_credits_body">Клонатор основан на OpenClone (Nabil Deja, MIT). Используются REAndroid ARSCLib, AOSP apksig и Bouncy Castle. Проект Anti-Pain адаптирован и сопровождается Иваном Воронцовым.</string>
+    <string name="about_license_body">Исходный код Clone Studio входит в коллекцию Anti-Pain и распространяется по GNU AGPL-3.0. Основа OpenClone сохранена под исходной лицензией MIT; сторонние библиотеки перечислены в THIRD_PARTY_NOTICES.md.</string>
+    <string name="about_credits_body">Clone Studio основан на OpenClone (Nabil Deja, MIT). Используются REAndroid ARSCLib, AOSP apksig и Bouncy Castle. Приложение входит в коллекцию Anti-Pain и сопровождается Иваном Воронцовым.</string>
     <string name="pin_shortcut">Добавить ярлык на главный экран</string>
     <string name="batch_pin_shortcut">Ярлык</string>
     <string name="history_shortcut">Добавить ярлык на главный экран</string>
@@ -237,7 +237,7 @@
 
     <string name="container_button">Виртуальные копии · без ADB</string>
     <string name="container_title">Виртуальные приложения</string>
-    <string name="container_intro">Добавляй приложения в изолированные пространства прямо внутри Anti-Pain. Не нужны Shizuku, root, ADB или беспроводная отладка.</string>
+    <string name="container_intro">Добавляй приложения в изолированные пространства прямо внутри Clone Studio. Не нужны Shizuku, root, ADB или беспроводная отладка.</string>
     <string name="container_status_loading">Запускаем виртуальную среду…</string>
     <string name="container_status_failed">Ошибка виртуальной среды: %1$s</string>
     <string name="container_engine_error">Виртуальная среда не инициализирована: %1$s</string>
@@ -260,7 +260,7 @@
     <string name="container_grant_permission">Разрешить доступ Shizuku</string>
     <string name="container_create_space">Создать пространство</string>
     <string name="container_add_selected">Добавить приложение, вызвавшее ошибку</string>
-    <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Для работы с общей памятью некоторым приложениям понадобится доступ ко всем файлам. Защиту Play Integrity Anti-Pain не обходит.</string>
+    <string name="container_native_hint">У каждой копии собственные данные и отдельный вход. Исходный APK, имя пакета и подпись разработчика не перепаковываются. Нажми ⋮ рядом с приложением, чтобы закрепить его ярлык на главном экране. Для работы с общей памятью некоторым приложениям понадобится доступ ко всем файлам. Защиту Play Integrity Clone Studio не обходит.</string>
     <string name="container_empty">Пока нет пространств. Создай первое, затем добавь приложения.</string>
     <string name="container_add_apps">Добавить приложения</string>
     <string name="container_search_apps">Поиск по названию или package ID…</string>
@@ -307,7 +307,7 @@
 %1$s</string>
     <string name="container_launch_failed">Не удалось запустить приложение в профиле.</string>
     <string name="protected_app_title">Найдена защита Google Play</string>
-    <string name="protected_app_body">В APK найден компонент автоматической защиты (%1$s). Переподписанная копия может блокироваться проверкой установки. Клонатор не изменяет и не отключает защиту.
+    <string name="protected_app_body">В APK найден компонент автоматической защиты (%1$s). Переподписанная копия может блокироваться проверкой установки. Clone Studio не изменяет и не отключает защиту.
 
 Попробуй добавить исходное приложение в отдельный профиль Android: там оно устанавливается без изменения APK и сертификата.</string>
     <string name="protected_app_open_container">Открыть контейнер</string>
