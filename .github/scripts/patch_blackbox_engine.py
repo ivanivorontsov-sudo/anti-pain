@@ -558,12 +558,14 @@ def patch_application_context_attachment() -> None:
 
 """
     content = content[:ensure_start] + ensure_replacement + content[ensure_end:]
-    bind_marker = """            mInitialApplication = application;"""
+    bind_marker = """            mInitialApplication = application;
+            BRActivityThread.get(BlackBoxCore.mainThread())._set_mInitialApplication(mInitialApplication);"""
     bind_replacement = """            // makeApplication() can return an Application with a nested ContextWrapper
             // whose base context is still null. Repair the whole chain before providers
             // or Application.onCreate() can call Context APIs.
             ensureApplicationBaseContext(application, applicationInfo);
-            mInitialApplication = application;"""
+            mInitialApplication = application;
+            BRActivityThread.get(BlackBoxCore.mainThread())._set_mInitialApplication(mInitialApplication);"""
     content = replace_once(
         content, bind_marker, bind_replacement,
         "Repair Application context before provider installation and onCreate",
