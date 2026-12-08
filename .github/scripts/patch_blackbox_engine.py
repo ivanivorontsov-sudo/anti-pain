@@ -465,58 +465,110 @@ def patch_application_context_attachment() -> None:
     if ensure_start < 0 or ensure_end < 0:
         raise RuntimeError("Could not locate Application base-context fallback method")
 
-    ensure_replacement = """    private void ensureApplicationBaseContext(Application application, android.content.pm.ApplicationInfo appInfo) {
+    ensure_replacement = """    private boolean hasUsableContextChain(Context context) {
+        Context current = context;
+        for (int depth = 0; depth < 16; depth++) {
+            if (current == null) {
+                return false;
+            }
+            if (!(current instanceof ContextWrapper)) {
+                return true;
+            }
+            Context base = ((ContextWrapper) current).getBaseContext();
+            if (base == null || base == current) {
+                return false;
+            }
+            current = base;
+        }
+        return false;
+    }
+
+    private ContextWrapper findFirstContextWrapperWithoutBase(Context context) {
+        Context current = context;
+        for (int depth = 0; depth < 16; depth++) {
+            if (current == null || !(current instanceof ContextWrapper)) {
+                return null;
+            }
+            ContextWrapper wrapper = (ContextWrapper) current;
+            Context base = wrapper.getBaseContext();
+            if (base == null) {
+                return wrapper;
+            }
+            if (base == current) {
+                return null;
+            }
+            current = base;
+        }
+        return null;
+    }
+
+    private void ensureApplicationBaseContext(Application application, android.content.pm.ApplicationInfo appInfo) {
         if (application == null) {
             throw new IllegalArgumentException("Application instance is null");
         }
-        if (application.getBaseContext() != null) {
-            Slog.d(TAG, "Application already has base context: " + appInfo.className);
+
+        ContextWrapper incompleteWrapper = findFirstContextWrapperWithoutBase(application);
+        if (incompleteWrapper == null && hasUsableContextChain(application)) {
+            Slog.d(TAG, "Application context chain is already valid: " + appInfo.className);
             return;
+        }
+        if (incompleteWrapper == null) {
+            throw new IllegalStateException(
+                    "Application context chain is cyclic or deeper than 16 wrappers: " + appInfo.className);
         }
 
         Context packageContext = createPackageContext(appInfo);
-        if (packageContext == null) {
+        if (packageContext == null || !hasUsableContextChain(packageContext)) {
             packageContext = createFallbackContext(appInfo.packageName);
         }
-        if (packageContext == null) {
-            throw new IllegalStateException("Could not create a context for " + appInfo.className);
+        if (packageContext == null || !hasUsableContextChain(packageContext)) {
+            throw new IllegalStateException("Could not create a usable context for " + appInfo.className);
         }
 
         try {
-            attachApplicationBaseContext(application, packageContext);
+            attachApplicationBaseContext(incompleteWrapper, packageContext);
         } catch (Exception error) {
             throw new IllegalStateException(
-                    "Could not attach the base context to " + appInfo.className, error);
+                    "Could not attach a missing ContextWrapper base to " + appInfo.className, error);
         }
 
-        if (application.getBaseContext() == null) {
+        if (!hasUsableContextChain(application)) {
             throw new IllegalStateException(
-                    "Application base context is still null for " + appInfo.className);
+                    "Application context chain is still incomplete after repair: " + appInfo.className);
         }
-        Slog.d(TAG, "Successfully attached base context to application: " + appInfo.className);
+        Slog.i(TAG, "Repaired incomplete Application context chain: " + appInfo.className);
     }
 
-    private void attachApplicationBaseContext(Application application, Context packageContext) throws Exception {
-        Class<?> current = application.getClass();
+    private void attachApplicationBaseContext(ContextWrapper wrapper, Context packageContext) throws Exception {
+        Class<?> current = wrapper.getClass();
         while (current != null && ContextWrapper.class.isAssignableFrom(current)) {
             try {
                 Method attachBaseContext = current.getDeclaredMethod(
                         "attachBaseContext", Context.class);
                 attachBaseContext.setAccessible(true);
-                attachBaseContext.invoke(application, packageContext);
+                attachBaseContext.invoke(wrapper, packageContext);
                 return;
             } catch (NoSuchMethodException ignored) {
-                // Check the next superclass; preserve an app's own override
-                // when it supplies custom attachBaseContext initialization.
                 current = current.getSuperclass();
             }
         }
         throw new NoSuchMethodException(
-                "No attachBaseContext(Context) method found for " + application.getClass().getName());
+                "No attachBaseContext(Context) method found for " + wrapper.getClass().getName());
     }
 
 """
     content = content[:ensure_start] + ensure_replacement + content[ensure_end:]
+    bind_marker = """            mInitialApplication = application;"""
+    bind_replacement = """            // makeApplication() can return an Application with a nested ContextWrapper
+            // whose base context is still null. Repair the whole chain before providers
+            // or Application.onCreate() can call Context APIs.
+            ensureApplicationBaseContext(application, applicationInfo);
+            mInitialApplication = application;"""
+    content = replace_once(
+        content, bind_marker, bind_replacement,
+        "Repair Application context before provider installation and onCreate",
+    )
+
 
     minimal_start_marker = "    private Application createMinimalApplication(Context packageContext, String packageName) {"
     minimal_end_marker = "    public static class AppBindData {"
@@ -565,6 +617,10 @@ def patch_application_context_attachment() -> None:
 
     if 'Application.class.getDeclaredMethod("attachBaseContext", Context.class)' in content:
         raise RuntimeError("Invalid Application.attachBaseContext reflection remains")
+    if "ensureApplicationBaseContext(application, applicationInfo);" not in content:
+        raise RuntimeError("The normal Application creation path is not repairing its context chain")
+    if "findFirstContextWrapperWithoutBase" not in content:
+        raise RuntimeError("Nested ContextWrapper validation is missing")
     write(path, content)
 
 
