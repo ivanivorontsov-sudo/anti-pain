@@ -10,11 +10,16 @@
 
 Приложение для создания отдельных пространств приложений и самостоятельных APK-копий на Android.
 
-- Текущая ветка разработки: [release/v1.8.3](https://github.com/ivanivorontsov-sudo/anti-pain/tree/release/v1.8.3)
-- README приложения: [Clone Studio — описание, ограничения и журнал изменений](https://github.com/ivanivorontsov-sudo/anti-pain/blob/release/v1.8.3/README.md)
+- Текущая ветка разработки: [release/v1.8.4](https://github.com/ivanivorontsov-sudo/anti-pain/tree/release/v1.8.4)
+- README приложения: [Clone Studio — описание, ограничения и журнал изменений](https://github.com/ivanivorontsov-sudo/anti-pain/blob/release/v1.8.4/README.md)
 - Релизы: [страница выпусков Anti-Pain](https://github.com/ivanivorontsov-sudo/anti-pain/releases)
+- Последняя сборка: [Clone Studio v1.8.4 — APK](https://github.com/ivanivorontsov-sudo/anti-pain/releases/download/v1.8.4/CloneStudio-1.8.4-release.apk)
 
-**Статус совместимости:** в v1.8.2 на Realme 15 5G / Android 16 сохранялись сбои запуска Suno и авторизации Google Play. В ветке v1.8.3 добавлены экспериментальные исправления цепочки контекста виртуального приложения и маршрутизации Google AccountManager. Они должны пройти сборку и проверку на реальном устройстве; до этого совместимость не считается подтверждённой.
+**Статус совместимости:** в журналах v1.8.3 подтверждён вылет Suno при инициализации Firebase: резервный объект `Application` не регистрировался в `LoadedApk.mApplication`, и Android 16 возвращал пустой `getApplicationContext()`. В v1.8.4 это исправлено: объект приложения записывается и проверяется до установки виртуальных ContentProvider. Также удалён прежний фильтр Firebase Analytics registrar, который не устранял первопричину.
+
+v1.8.4 прошла unit-тесты, Android Lint и сборку APK в GitHub Actions. **Это подтверждает сборку, но не гарантирует работу Suno, Google Play или GitHub на каждом устройстве.** В журналах v1.8.3 отдельно остаются ошибки фоновых ContentProvider Play Маркета; журнала процесса GitHub (`com.github.android`) пока нет. Эти приложения требуют повторной проверки на Realme 15 5G / Android 16.
+
+Для v1.8.4 используется отдельный идентификатор приложения `ru.ivanivorontsov.antipain.realme15.v184`, поэтому она устанавливается отдельно от v1.8.3. Автоматический перенос виртуальных пространств между версиями не гарантируется. Если релиз подписан временным ключом CI, следующее обновление может потребовать отдельной установки; для совместимых обновлений нужно настроить постоянный ключ подписи в GitHub Actions Secrets.
 
 ## Принцип коллекции
 
