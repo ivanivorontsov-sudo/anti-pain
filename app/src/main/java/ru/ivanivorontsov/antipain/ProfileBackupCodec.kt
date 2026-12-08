@@ -30,6 +30,7 @@ internal data class ProfileBackupProfile(
 internal object ProfileBackupCodec {
     const val MAX_FILE_SIZE_BYTES = 1_048_576
     const val MIN_PASSWORD_LENGTH = 10
+    const val MAX_PASSWORD_LENGTH = 128
 
     private const val FORMAT_VERSION = 1
     private const val PAYLOAD_VERSION = 1
@@ -37,7 +38,7 @@ internal object ProfileBackupCodec {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
     private const val KEY_BITS = 256
-    private const val PBKDF2_ITERATIONS = 210_000
+    private const val PBKDF2_ITERATIONS = 600_000
     private const val MAX_PROFILES = 99
     private const val MAX_PACKAGES_PER_PROFILE = 2_000
     private const val MAX_TOTAL_PACKAGES = 10_000
@@ -174,6 +175,7 @@ internal object ProfileBackupCodec {
 
     private fun validatePassword(password: CharArray) {
         require(password.size >= MIN_PASSWORD_LENGTH) { "PASSWORD_TOO_SHORT" }
+        require(password.size <= MAX_PASSWORD_LENGTH) { "PASSWORD_TOO_LONG" }
     }
 
     private fun writeString(out: DataOutputStream, value: String, maxBytes: Int) {
