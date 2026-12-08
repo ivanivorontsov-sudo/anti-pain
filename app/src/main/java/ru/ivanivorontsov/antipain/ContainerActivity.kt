@@ -533,7 +533,7 @@ class ContainerActivity : AppCompatActivity() {
         }
         val missing = total - available
         val gmsProfiles = profiles.count { it.googleServicesInstalled }
-        val details = profiles.sortedBy { it.sourceProfileId }.joinToString(separator = "\\n") { profile ->
+        val details = profiles.sortedBy { it.sourceProfileId }.joinToString(separator = "\n") { profile ->
             val title = if (profile.sourceProfileId == 0) {
                 getString(R.string.container_main_space)
             } else {
@@ -549,7 +549,7 @@ class ContainerActivity : AppCompatActivity() {
             available,
             missing,
             gmsProfiles,
-        ) + "\\n\\n" + details
+        ) + "\n\n" + details
 
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.container_backup_preview_title)
