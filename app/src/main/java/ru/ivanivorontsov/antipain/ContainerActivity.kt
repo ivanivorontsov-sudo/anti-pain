@@ -1,6 +1,9 @@
 package ru.ivanivorontsov.antipain
 
 import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.text.InputType
@@ -75,6 +78,21 @@ class ContainerActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshScreen()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_GOOGLE_ACCOUNT_PERMISSION) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                connectGoogleServices()
+            } else {
+                toast(getString(R.string.container_google_account_permission_denied))
+            }
+        }
     }
 
     private fun buildScreen() {
@@ -594,6 +612,23 @@ class ContainerActivity : AppCompatActivity() {
             return
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            && checkSelfPermission(Manifest.permission.GET_ACCOUNTS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.container_google_account_permission_title)
+                .setMessage(R.string.container_google_account_permission_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok) { _, _ ->
+                    requestPermissions(
+                        arrayOf(Manifest.permission.GET_ACCOUNTS),
+                        REQUEST_GOOGLE_ACCOUNT_PERMISSION,
+                    )
+                }
+                .show()
+            return
+        }
+
         val targetProfile = activeProfile
         val repairExisting = googleServicesInstalledInProfile
         MaterialAlertDialogBuilder(this)
@@ -864,5 +899,6 @@ class ContainerActivity : AppCompatActivity() {
         const val EXTRA_ADD_PACKAGE = "container_add_package"
         private const val MENU_PIN = 1
         private const val MENU_REMOVE = 2
+        private const val REQUEST_GOOGLE_ACCOUNT_PERMISSION = 301
     }
 }
