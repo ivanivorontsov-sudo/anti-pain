@@ -292,6 +292,7 @@ class ContainerActivity : AppCompatActivity() {
                 profileIds = state.profileIds
                 activeProfile = state.selectedProfile
                 statusText.text = getString(R.string.container_status_ready)
+                statusText.visibility = View.GONE
                 addAppsButton.isEnabled = true
                 newSpaceButton.isEnabled = true
                 googleServicesSupportedOnDevice = state.googleServicesSupported
@@ -309,6 +310,7 @@ class ContainerActivity : AppCompatActivity() {
                 renderApps(state.apps)
                 importPendingPackageIfNeeded()
             }.onFailure { error ->
+                statusText.visibility = View.VISIBLE
                 statusText.text = getString(
                     R.string.container_status_failed,
                     error.message ?: error.javaClass.simpleName,
