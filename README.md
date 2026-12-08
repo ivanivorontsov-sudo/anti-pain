@@ -132,7 +132,7 @@ GitHub Actions выполняет тесты, Android Lint и release-сборк
 
 Для v1.8.3 используется:
 
-`ru.ivanivorontsov.antipain.realme15.v182`
+`ru.ivanivorontsov.antipain.realme15.v183`
 
 Эту сборку можно установить рядом с v1.8.2 (`ru.ivanivorontsov.antipain.realme15.v182`), v1.8.1 (`ru.ivanivorontsov.antipain.realme15.v181`) и более ранними выпусками. Android не перенесёт автоматически виртуальные пространства или данные приложений между этими установками. Google-аккаунт, подключённый через системный AccountManager в v1.8.2, остаётся общим аккаунтом Android-устройства.
 
