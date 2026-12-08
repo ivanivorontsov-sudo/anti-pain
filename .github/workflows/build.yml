@@ -87,6 +87,9 @@ jobs:
           fi
           # Android 17 (API 37) is currently distributed from the Canary channel
           # under the revisioned platform package name, not platforms;android-37.
+          # sdkmanager may close stdin as soon as the license has been accepted;
+          # do not treat yes(1)'s resulting SIGPIPE as an SDK installation failure.
+          set +o pipefail
           yes | "$SDKMANAGER" --channel=3 "platforms;android-37.0"
 
       - name: Set up Gradle
