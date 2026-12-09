@@ -1,0 +1,432 @@
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/AppServiceDispatcher.java b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/AppServiceDispatcher.java
+index a255132..4ea9af4 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/AppServiceDispatcher.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/AppServiceDispatcher.java
+@@ -1,14 +1,13 @@
+ package top.niunaijun.blackbox.app.dispatcher;
+ 
+ import android.app.Service;
++import android.content.ComponentName;
+ import android.content.Intent;
+ import android.content.pm.ServiceInfo;
+ import android.content.res.Configuration;
+ import android.os.Handler;
+ import android.os.IBinder;
+ 
+-import java.util.HashMap;
+-import java.util.Map;
+ 
+ import top.niunaijun.blackbox.BlackBoxCore;
+ import top.niunaijun.blackbox.app.BActivityThread;
+@@ -25,7 +24,7 @@ public class AppServiceDispatcher {
+ 
+     private static final AppServiceDispatcher sServiceDispatcher = new AppServiceDispatcher();
+ 
+-    private Map<Intent.FilterComparison, ServiceRecord> mService = new HashMap<>();
++    private final ServiceInstanceIndex<ServiceRecord> mService = new ServiceInstanceIndex<>();
+ 
+     public static AppServiceDispatcher get() {
+         return sServiceDispatcher;
+@@ -48,7 +47,7 @@ public class AppServiceDispatcher {
+             return null;
+         intent.setExtrasClassLoader(service.getClassLoader());
+ 
+-        ServiceRecord record = findRecord(intent);
++        ServiceRecord record = findRecord(intent, serviceInfo);
+         record.incrementAndGetBindCount(intent);
+         if (record.hasBinder(intent)) {
+             if (record.isRebind()) {
+@@ -79,7 +78,7 @@ public class AppServiceDispatcher {
+         if (service == null)
+             return START_NOT_STICKY;
+         stubRecord.mServiceIntent.setExtrasClassLoader(service.getClassLoader());
+-        ServiceRecord record = findRecord(stubRecord.mServiceIntent);
++        ServiceRecord record = findRecord(stubRecord.mServiceIntent, stubRecord.mServiceInfo);
+         record.setStartId(stubRecord.mStartId);
+         try {
+             int i = service.onStartCommand(stubRecord.mServiceIntent, flags, stubRecord.mStartId);
+@@ -162,15 +161,17 @@ public class AppServiceDispatcher {
+ 
+             stubRecord.mServiceIntent.setExtrasClassLoader(service.getClassLoader());
+ 
+-            ServiceRecord record = findRecord(intent);
++            ServiceRecord record = findRecord(intent, stubRecord.mServiceInfo);
+ 
+-            boolean destroy = unbindRecord.getStartId() == 0;
+-            if (destroy || record.decreaseConnectionCount(intent)) {
+-                boolean b = service.onUnbind(intent);
++            boolean lastForIntent = record.decreaseConnectionCount(intent);
++            boolean destroy = record.getStopPolicy().shouldDestroyOnUnbind(
++                    unbindRecord.getStartId() == 0, record.totalConnections());
++            if (destroy || lastForIntent) {
++                service.onUnbind(intent);
+                 if (destroy) {
+                     service.onDestroy();
+                     BlackBoxCore.getBActivityManager().onServiceDestroy(proxyIntent, BlackBoxCore.getUserId());
+-                    mService.remove(new Intent.FilterComparison(intent));
++                    mService.remove(keyOf(intent, stubRecord.mServiceInfo), new Intent.FilterComparison(intent));
+                 }
+                 record.setRebind(true);
+ 
+@@ -196,12 +197,13 @@ public class AppServiceDispatcher {
+         if (record == null)
+             return;
+         if (record.getService() != null) {
+-            boolean destroy = record.getStartId() > 0;
++            boolean destroy = record.getStartId() > 0
++                    && record.getStopPolicy().onStopRequested(record.totalConnections());
+             try {
+                 if (destroy) {
+                     mHandler.post(() -> record.getService().onDestroy());
+                     BlackBoxCore.getBActivityManager().onServiceDestroy(intent, BlackBoxCore.getUserId());
+-                    mService.remove(new Intent.FilterComparison(intent));
++                    mService.remove(keyOf(intent, null), new Intent.FilterComparison(intent));
+                 }
+             } catch (Throwable e) {
+                 e.printStackTrace();
+@@ -209,8 +211,23 @@ public class AppServiceDispatcher {
+         }
+     }
+ 
++    private static String keyOf(Intent intent, ServiceInfo serviceInfo) {
++        if (serviceInfo != null && serviceInfo.packageName != null && serviceInfo.name != null) {
++            return ServiceInstanceIndex.key(serviceInfo.packageName, serviceInfo.name);
++        }
++        ComponentName component = intent == null ? null : intent.getComponent();
++        if (component == null) {
++            return null;
++        }
++        return ServiceInstanceIndex.key(component.getPackageName(), component.getClassName());
++    }
++
+     private ServiceRecord findRecord(Intent intent) {
+-        return mService.get(new Intent.FilterComparison(intent));
++        return findRecord(intent, null);
++    }
++
++    private ServiceRecord findRecord(Intent intent, ServiceInfo serviceInfo) {
++        return mService.find(keyOf(intent, serviceInfo), new Intent.FilterComparison(intent));
+     }
+ 
+     private Service getOrCreateService(ProxyServiceRecord proxyServiceRecord) {
+@@ -218,8 +235,9 @@ public class AppServiceDispatcher {
+         ServiceInfo serviceInfo = proxyServiceRecord.mServiceInfo;
+         IBinder token = proxyServiceRecord.mToken;
+ 
+-        ServiceRecord record = findRecord(intent);
++        ServiceRecord record = findRecord(intent, serviceInfo);
+         if (record != null && record.getService() != null) {
++            mService.remember(keyOf(intent, serviceInfo), new Intent.FilterComparison(intent));
+             return record.getService();
+         }
+         Service service = BlackBoxCore.currentActivityThread().createService(serviceInfo, token);
+@@ -227,7 +245,7 @@ public class AppServiceDispatcher {
+             return null;
+         record = new ServiceRecord();
+         record.setService(service);
+-        mService.put(new Intent.FilterComparison(intent), record);
++        mService.put(keyOf(intent, serviceInfo), new Intent.FilterComparison(intent), record);
+         return service;
+     }
+ }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndex.java b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndex.java
+new file mode 100644
+index 0000000..6fdfe73
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndex.java
+@@ -0,0 +1,74 @@
++package top.niunaijun.blackbox.app.dispatcher;
++
++import java.util.ArrayList;
++import java.util.Collection;
++import java.util.HashMap;
++import java.util.Iterator;
++import java.util.Map;
++
++public final class ServiceInstanceIndex<T> {
++    private final Map<String, T> byComponent = new HashMap<>();
++    private final Map<Object, String> byIntent = new HashMap<>();
++
++    public static String key(String packageName, String className) {
++        return packageName + "/" + className;
++    }
++
++    public synchronized T find(String componentKey, Object intentKey) {
++        if (componentKey != null) {
++            T value = byComponent.get(componentKey);
++            if (value != null) {
++                return value;
++            }
++        }
++        String remembered = intentKey == null ? null : byIntent.get(intentKey);
++        return remembered == null ? null : byComponent.get(remembered);
++    }
++
++    public synchronized void put(String componentKey, Object intentKey, T value) {
++        byComponent.put(componentKey, value);
++        if (intentKey != null) {
++            byIntent.put(intentKey, componentKey);
++        }
++    }
++
++    public synchronized void remember(String componentKey, Object intentKey) {
++        if (intentKey != null && byComponent.containsKey(componentKey)) {
++            byIntent.put(intentKey, componentKey);
++        }
++    }
++
++    public synchronized T remove(String componentKey, Object intentKey) {
++        String resolved = componentKey;
++        if ((resolved == null || !byComponent.containsKey(resolved)) && intentKey != null) {
++            String remembered = byIntent.get(intentKey);
++            if (remembered != null) {
++                resolved = remembered;
++            }
++        }
++        if (resolved == null) {
++            return null;
++        }
++        T removed = byComponent.remove(resolved);
++        Iterator<Map.Entry<Object, String>> iterator = byIntent.entrySet().iterator();
++        while (iterator.hasNext()) {
++            if (resolved.equals(iterator.next().getValue())) {
++                iterator.remove();
++            }
++        }
++        return removed;
++    }
++
++    public synchronized Collection<T> values() {
++        return new ArrayList<>(byComponent.values());
++    }
++
++    public synchronized int size() {
++        return byComponent.size();
++    }
++
++    public synchronized void clear() {
++        byComponent.clear();
++        byIntent.clear();
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicy.java b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicy.java
+new file mode 100644
+index 0000000..280c161
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicy.java
+@@ -0,0 +1,25 @@
++package top.niunaijun.blackbox.app.dispatcher;
++
++public final class ServiceStopPolicy {
++    private boolean stopPending;
++
++    public synchronized boolean onStopRequested(int connections) {
++        if (connections > 0) {
++            stopPending = true;
++            return false;
++        }
++        stopPending = false;
++        return true;
++    }
++
++    public synchronized boolean shouldDestroyOnUnbind(boolean destroyRequested, int connections) {
++        if (destroyRequested) {
++            return true;
++        }
++        return stopPending && connections <= 0;
++    }
++
++    public synchronized boolean isStopPending() {
++        return stopPending;
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/entity/ServiceRecord.java b/Bcore/src/main/java/top/niunaijun/blackbox/entity/ServiceRecord.java
+index c93fd3d..ba03d69 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/entity/ServiceRecord.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/entity/ServiceRecord.java
+@@ -15,6 +15,8 @@ public class ServiceRecord {
+     private Map<Intent.FilterComparison, BoundInfo> mBounds = new HashMap<>();
+     private boolean rebind;
+     private int mStartId;
++    private final top.niunaijun.blackbox.app.dispatcher.ServiceStopPolicy mStopPolicy =
++            new top.niunaijun.blackbox.app.dispatcher.ServiceStopPolicy();
+ 
+     public class BoundInfo {
+         private IBinder mIBinder;
+@@ -37,6 +39,18 @@ public class ServiceRecord {
+         }
+     }
+ 
++    public top.niunaijun.blackbox.app.dispatcher.ServiceStopPolicy getStopPolicy() {
++        return mStopPolicy;
++    }
++
++    public int totalConnections() {
++        int total = 0;
++        for (BoundInfo info : new java.util.ArrayList<>(mBounds.values())) {
++            total += Math.max(0, info.mBindCount.get());
++        }
++        return total;
++    }
++
+     public int getStartId() {
+         return mStartId;
+     }
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndexTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndexTest.java
+new file mode 100644
+index 0000000..b0cae33
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceInstanceIndexTest.java
+@@ -0,0 +1,96 @@
++package top.niunaijun.blackbox.app.dispatcher;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertSame;
++
++import org.junit.Test;
++
++public class ServiceInstanceIndexTest {
++    private static final String KEY = ServiceInstanceIndex.key("com.suno.android", "com.suno.player.MSessionService");
++
++    @Test
++    public void bindAndStartIntentsShareOneInstance() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object created = new Object();
++        index.put(KEY, "bind-intent", created);
++        assertSame(created, index.find(KEY, "self-start-intent"));
++        assertEquals(1, index.size());
++    }
++
++    @Test
++    public void implicitIntentFindsInstanceThroughRememberedIntent() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object created = new Object();
++        index.put(KEY, "action-intent", created);
++        assertSame(created, index.find(null, "action-intent"));
++        assertNull(index.find(null, "other-intent"));
++    }
++
++    @Test
++    public void rememberLinksNewIntentToExistingInstance() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object created = new Object();
++        index.put(KEY, "first", created);
++        index.remember(KEY, "second");
++        assertSame(created, index.find(null, "second"));
++    }
++
++    @Test
++    public void rememberIgnoresUnknownComponent() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        index.remember(KEY, "second");
++        assertNull(index.find(null, "second"));
++    }
++
++    @Test
++    public void differentComponentsStaySeparate() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object a = new Object();
++        Object b = new Object();
++        String otherKey = ServiceInstanceIndex.key("com.suno.android", "com.suno.other.Service");
++        index.put(KEY, "a", a);
++        index.put(otherKey, "b", b);
++        assertSame(a, index.find(KEY, null));
++        assertSame(b, index.find(otherKey, null));
++        assertEquals(2, index.size());
++    }
++
++    @Test
++    public void removeDropsInstanceAndEveryIntentPointingToIt() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object created = new Object();
++        index.put(KEY, "bind", created);
++        index.remember(KEY, "start");
++        assertSame(created, index.remove(KEY, "start"));
++        assertNull(index.find(KEY, "bind"));
++        assertNull(index.find(null, "start"));
++        assertEquals(0, index.size());
++    }
++
++    @Test
++    public void removeByIntentOnlyUsesRememberedComponent() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        Object created = new Object();
++        index.put(KEY, "implicit", created);
++        assertSame(created, index.remove(null, "implicit"));
++        assertEquals(0, index.size());
++    }
++
++    @Test
++    public void removeOfUnknownReturnsNull() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        assertNull(index.remove(KEY, "none"));
++        assertNull(index.remove(null, null));
++    }
++
++    @Test
++    public void valuesReturnsSnapshotAndClearEmpties() {
++        ServiceInstanceIndex<Object> index = new ServiceInstanceIndex<>();
++        index.put(KEY, "a", new Object());
++        java.util.Collection<Object> snapshot = index.values();
++        index.clear();
++        assertEquals(1, snapshot.size());
++        assertEquals(0, index.size());
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicyTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicyTest.java
+new file mode 100644
+index 0000000..4eb262d
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/app/dispatcher/ServiceStopPolicyTest.java
+@@ -0,0 +1,50 @@
++package top.niunaijun.blackbox.app.dispatcher;
++
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++public class ServiceStopPolicyTest {
++    @Test
++    public void stopWithoutConnectionsDestroysImmediately() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        assertTrue(policy.onStopRequested(0));
++        assertFalse(policy.isStopPending());
++    }
++
++    @Test
++    public void stopWhileBoundIsDeferred() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        assertFalse(policy.onStopRequested(2));
++        assertTrue(policy.isStopPending());
++    }
++
++    @Test
++    public void deferredStopDestroysOnlyAfterLastUnbind() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        policy.onStopRequested(2);
++        assertFalse(policy.shouldDestroyOnUnbind(false, 1));
++        assertTrue(policy.shouldDestroyOnUnbind(false, 0));
++    }
++
++    @Test
++    public void unbindWithoutPendingStopKeepsStartedService() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        assertFalse(policy.shouldDestroyOnUnbind(false, 0));
++    }
++
++    @Test
++    public void serverRequestedDestroyAlwaysWins() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        assertTrue(policy.shouldDestroyOnUnbind(true, 3));
++    }
++
++    @Test
++    public void laterStopWithoutConnectionsClearsPendingFlag() {
++        ServiceStopPolicy policy = new ServiceStopPolicy();
++        policy.onStopRequested(1);
++        assertTrue(policy.onStopRequested(0));
++        assertFalse(policy.shouldDestroyOnUnbind(false, 0));
++    }
++}
