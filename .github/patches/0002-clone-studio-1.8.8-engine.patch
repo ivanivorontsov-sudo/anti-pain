@@ -1,0 +1,926 @@
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java b/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
+index 5d67b6c..a3b450c 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
+@@ -336,6 +336,7 @@ public class BActivityThread extends IBActivityThread.Stub {
+             
+             PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, getUserId());
+             ApplicationInfo applicationInfo = packageInfo.applicationInfo;
++            top.niunaijun.blackbox.core.system.pm.SplitNames.ensure(applicationInfo);
+             
+             
+             
+@@ -384,6 +385,7 @@ public class BActivityThread extends IBActivityThread.Stub {
+ 
+         PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(packageName, PackageManager.GET_PROVIDERS, BActivityThread.getUserId());
+         ApplicationInfo applicationInfo = packageInfo.applicationInfo;
++        top.niunaijun.blackbox.core.system.pm.SplitNames.ensure(applicationInfo);
+         if (packageInfo.providers == null) {
+             packageInfo.providers = new ProviderInfo[]{};
+         }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
+index 9d384ba..320df8f 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
+@@ -313,6 +313,7 @@ public class PackageManagerCompat {
+         if (splitSourceDirs.length > 0) {
+             ai.splitSourceDirs = splitSourceDirs;
+             ai.splitPublicSourceDirs = splitSourceDirs;
++            ai.splitNames = SplitNames.derive(splitSourceDirs);
+         }
+         ai.uid = p.mExtras.appId;
+ 
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SplitNames.java b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SplitNames.java
+new file mode 100644
+index 0000000..264a465
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SplitNames.java
+@@ -0,0 +1,51 @@
++package top.niunaijun.blackbox.core.system.pm;
++
++import android.content.pm.ApplicationInfo;
++
++public final class SplitNames {
++    private static final String APK_SUFFIX = ".apk";
++    private static final String SPLIT_PREFIX = "split_";
++
++    private SplitNames() {
++    }
++
++    public static String[] derive(String[] splitSourceDirs) {
++        if (splitSourceDirs == null) {
++            return null;
++        }
++        String[] names = new String[splitSourceDirs.length];
++        for (int i = 0; i < splitSourceDirs.length; i++) {
++            names[i] = nameOf(splitSourceDirs[i], i);
++        }
++        return names;
++    }
++
++    public static String nameOf(String path, int index) {
++        String name = path == null ? "" : path;
++        int slash = name.lastIndexOf('/');
++        if (slash >= 0) {
++            name = name.substring(slash + 1);
++        }
++        if (name.endsWith(APK_SUFFIX)) {
++            name = name.substring(0, name.length() - APK_SUFFIX.length());
++        }
++        if (name.startsWith(SPLIT_PREFIX)) {
++            name = name.substring(SPLIT_PREFIX.length());
++        }
++        return name.isEmpty() ? "split" + index : name;
++    }
++
++    public static boolean needsNames(String[] splitSourceDirs, String[] splitNames) {
++        return splitSourceDirs != null
++                && (splitNames == null || splitNames.length < splitSourceDirs.length);
++    }
++
++    public static void ensure(ApplicationInfo info) {
++        if (info == null) {
++            return;
++        }
++        if (needsNames(info.splitSourceDirs, info.splitNames)) {
++            info.splitNames = derive(info.splitSourceDirs);
++        }
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityTaskManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityTaskManagerProxy.java
+index 27f3fc7..378abba 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityTaskManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityTaskManagerProxy.java
+@@ -11,6 +11,8 @@ import black.android.util.BRSingleton;
+ import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
+ import top.niunaijun.blackbox.fake.hook.MethodHook;
+ import top.niunaijun.blackbox.fake.hook.ProxyMethod;
++import top.niunaijun.blackbox.fake.hook.ProxyMethods;
++import top.niunaijun.blackbox.utils.SystemCallGuard;
+ import top.niunaijun.blackbox.fake.hook.ScanClass;
+ import top.niunaijun.blackbox.utils.compat.TaskDescriptionCompat;
+ 
+@@ -51,4 +53,24 @@ public class IActivityTaskManagerProxy extends BinderInvocationStub {
+             return method.invoke(who, args);
+         }
+     }
++
++    public static final String DETECT_SCREEN_CAPTURE = "android.permission.DETECT_SCREEN_CAPTURE";
++
++    public static boolean hostHoldsScreenCapturePermission() {
++        try {
++            return top.niunaijun.blackbox.BlackBoxCore.getContext().getPackageManager().checkPermission(
++                    DETECT_SCREEN_CAPTURE, top.niunaijun.blackbox.BlackBoxCore.getHostPkg())
++                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
++        } catch (Throwable error) {
++            return false;
++        }
++    }
++
++    @ProxyMethods({"registerScreenCaptureObserver", "unregisterScreenCaptureObserver"})
++    public static class ScreenCaptureObserver extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            return SystemCallGuard.invokeIfAllowed(who, method, args, hostHoldsScreenCapturePermission(), null);
++        }
++    }
+ }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IConnectivityManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IConnectivityManagerProxy.java
+index 1a0c97f..836326e 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IConnectivityManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IConnectivityManagerProxy.java
+@@ -45,6 +45,14 @@ public class IConnectivityManagerProxy extends BinderInvocationStub {
+         return false;
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
+     
+     private static Object createNetworkInfo(int type, int subType, String typeName, String subTypeName) {
+         try {
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IJobServiceProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IJobServiceProxy.java
+index 71cc2cc..5113ea4 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IJobServiceProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IJobServiceProxy.java
+@@ -39,6 +39,7 @@ public class IJobServiceProxy extends BinderInvocationStub {
+     public static class Schedule extends MethodHook {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            int jobIndex = JobArgs.jobInfoIndex(args);
+             try {
+                 
+                 if (args == null || args.length == 0) {
+@@ -46,25 +47,25 @@ public class IJobServiceProxy extends BinderInvocationStub {
+                     return 0; 
+                 }
+                 
+-                if (args[0] == null) {
+-                    Slog.w(TAG, "Schedule: args[0] is null, returning RESULT_FAILURE");
++                if (args[jobIndex] == null) {
++                    Slog.w(TAG, "Schedule: args[jobIndex] is null, returning RESULT_FAILURE");
+                     return 0; 
+                 }
+                 
+-                if (!(args[0] instanceof JobInfo)) {
+-                    Slog.w(TAG, "Schedule: args[0] is not JobInfo: " + args[0].getClass().getSimpleName());
++                if (!(args[jobIndex] instanceof JobInfo)) {
++                    Slog.w(TAG, "Schedule: args[jobIndex] is not JobInfo: " + args[jobIndex].getClass().getSimpleName());
+                     
+-                    return handleNonJobInfoSchedule(who, method, args);
++                    return handleNonJobInfoSchedule(who, method, args, jobIndex);
+                 }
+                 
+-                JobInfo jobInfo = (JobInfo) args[0];
++                JobInfo jobInfo = (JobInfo) args[jobIndex];
+                 Slog.d(TAG, "Schedule: Processing JobInfo for package: " + jobInfo.getService().getPackageName());
+                 
+                 
+                 try {
+                     JobInfo proxyJobInfo = BlackBoxCore.getBJobManager().schedule(jobInfo);
+                     if (proxyJobInfo != null) {
+-                        args[0] = proxyJobInfo;
++                        args[jobIndex] = proxyJobInfo;
+                         Slog.d(TAG, "Schedule: Successfully created proxy JobInfo");
+                         return method.invoke(who, args);
+                     }
+@@ -95,17 +96,17 @@ public class IJobServiceProxy extends BinderInvocationStub {
+         }
+         
+         
+-        private Object handleNonJobInfoSchedule(Object who, Method method, Object[] args) throws Throwable {
++        private Object handleNonJobInfoSchedule(Object who, Method method, Object[] args, int jobIndex) throws Throwable {
+             try {
+                 
+-                if (args[0] instanceof String) {
+-                    String workId = (String) args[0];
++                if (args[jobIndex] instanceof String) {
++                    String workId = (String) args[jobIndex];
+                     Slog.d(TAG, "Schedule: Handling WorkManager string ID: " + workId);
+                     
+                     
+                     JobInfo minimalJobInfo = createMinimalJobInfo(workId);
+                     if (minimalJobInfo != null) {
+-                        args[0] = minimalJobInfo;
++                        args[jobIndex] = minimalJobInfo;
+                         return method.invoke(who, args);
+                     }
+                 }
+@@ -181,13 +182,15 @@ public class IJobServiceProxy extends BinderInvocationStub {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+             try {
+-                Integer jobId = (Integer) args[0];
++                int idIndex = JobArgs.jobIdIndex(args);
++                Integer jobId = args != null && args.length > idIndex && args[idIndex] instanceof Integer
++                        ? (Integer) args[idIndex] : null;
+                 if (jobId == null) {
+                     Slog.w(TAG, "Cancel: JobId is null");
+                     return method.invoke(who, args);
+                 }
+                 
+-                args[0] = BlackBoxCore.getBJobManager()
++                args[idIndex] = BlackBoxCore.getBJobManager()
+                         .cancel(BActivityThread.getAppConfig().processName, jobId);
+                 return method.invoke(who, args);
+             } catch (Exception e) {
+@@ -215,6 +218,7 @@ public class IJobServiceProxy extends BinderInvocationStub {
+     public static class Enqueue extends MethodHook {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            int jobIndex = JobArgs.jobInfoIndex(args);
+             try {
+                 
+                 if (args == null || args.length == 0) {
+@@ -222,25 +226,25 @@ public class IJobServiceProxy extends BinderInvocationStub {
+                     return 0; 
+                 }
+                 
+-                if (args[0] == null) {
+-                    Slog.w(TAG, "Enqueue: args[0] is null, returning RESULT_FAILURE");
++                if (args[jobIndex] == null) {
++                    Slog.w(TAG, "Enqueue: args[jobIndex] is null, returning RESULT_FAILURE");
+                     return 0; 
+                 }
+                 
+-                if (!(args[0] instanceof JobInfo)) {
+-                    Slog.w(TAG, "Enqueue: args[0] is not JobInfo: " + args[0].getClass().getSimpleName());
++                if (!(args[jobIndex] instanceof JobInfo)) {
++                    Slog.w(TAG, "Enqueue: args[jobIndex] is not JobInfo: " + args[jobIndex].getClass().getSimpleName());
+                     
+-                    return handleNonJobInfoEnqueue(who, method, args);
++                    return handleNonJobInfoEnqueue(who, method, args, jobIndex);
+                 }
+                 
+-                JobInfo jobInfo = (JobInfo) args[0];
++                JobInfo jobInfo = (JobInfo) args[jobIndex];
+                 Slog.d(TAG, "Enqueue: Processing JobInfo for package: " + jobInfo.getService().getPackageName());
+                 
+                 
+                 try {
+                     JobInfo proxyJobInfo = BlackBoxCore.getBJobManager().schedule(jobInfo);
+                     if (proxyJobInfo != null) {
+-                        args[0] = proxyJobInfo;
++                        args[jobIndex] = proxyJobInfo;
+                         Slog.d(TAG, "Enqueue: Successfully created proxy JobInfo");
+                         return method.invoke(who, args);
+                     }
+@@ -271,17 +275,17 @@ public class IJobServiceProxy extends BinderInvocationStub {
+         }
+         
+         
+-        private Object handleNonJobInfoEnqueue(Object who, Method method, Object[] args) throws Throwable {
++        private Object handleNonJobInfoEnqueue(Object who, Method method, Object[] args, int jobIndex) throws Throwable {
+             try {
+                 
+-                if (args[0] instanceof String) {
+-                    String workId = (String) args[0];
++                if (args[jobIndex] instanceof String) {
++                    String workId = (String) args[jobIndex];
+                     Slog.d(TAG, "Enqueue: Handling WorkManager string ID: " + workId);
+                     
+                     
+                     JobInfo minimalJobInfo = createMinimalJobInfo(workId);
+                     if (minimalJobInfo != null) {
+-                        args[0] = minimalJobInfo;
++                        args[jobIndex] = minimalJobInfo;
+                         return method.invoke(who, args);
+                     }
+                 }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ITelephonyManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ITelephonyManagerProxy.java
+index 00ce43d..5c657b6 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ITelephonyManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ITelephonyManagerProxy.java
+@@ -44,6 +44,14 @@ public class ITelephonyManagerProxy extends BinderInvocationStub {
+         return false;
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
+     @ProxyMethod("getDeviceId")
+     public static class GetDeviceId extends MethodHook {
+         @Override
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IWifiManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IWifiManagerProxy.java
+index 2f1f81d..ce585d1 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IWifiManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IWifiManagerProxy.java
+@@ -13,6 +13,8 @@ import black.android.os.BRServiceManager;
+ import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
+ import top.niunaijun.blackbox.fake.hook.MethodHook;
+ import top.niunaijun.blackbox.fake.hook.ProxyMethod;
++import top.niunaijun.blackbox.fake.hook.ProxyMethods;
++import top.niunaijun.blackbox.utils.SystemCallGuard;
+ 
+ 
+ public class IWifiManagerProxy extends BinderInvocationStub {
+@@ -37,6 +39,23 @@ public class IWifiManagerProxy extends BinderInvocationStub {
+         return false;
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
++    @ProxyMethods({"acquireWifiLock", "updateWifiLockWorkSource", "releaseWifiLock"})
++    public static class WifiLocks extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            Object fallback = method.getReturnType() == boolean.class ? Boolean.TRUE : null;
++            return SystemCallGuard.invokeGuarded(who, method, args, fallback);
++        }
++    }
++
+     @ProxyMethod("getConnectionInfo")
+     public static class GetConnectionInfo extends MethodHook {
+         
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/JobArgs.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/JobArgs.java
+new file mode 100644
+index 0000000..4f72d55
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/JobArgs.java
+@@ -0,0 +1,28 @@
++package top.niunaijun.blackbox.fake.service;
++
++import android.app.job.JobInfo;
++
++final class JobArgs {
++    private JobArgs() {
++    }
++
++    static int jobInfoIndex(Object[] args) {
++        return indexOf(args, JobInfo.class, 0);
++    }
++
++    static int jobIdIndex(Object[] args) {
++        return indexOf(args, Integer.class, 0);
++    }
++
++    static int indexOf(Object[] args, Class<?> type, int fallback) {
++        if (args == null) {
++            return fallback;
++        }
++        for (int i = 0; i < args.length; i++) {
++            if (type.isInstance(args[i])) {
++                return i;
++            }
++        }
++        return fallback;
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/utils/AttributionSourceUtils.java b/Bcore/src/main/java/top/niunaijun/blackbox/utils/AttributionSourceUtils.java
+index 5aa01ff..a6fba69 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/utils/AttributionSourceUtils.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/utils/AttributionSourceUtils.java
+@@ -154,7 +154,7 @@ public final class AttributionSourceUtils {
+     }
+ 
+     private static void fixAttributionSourceInBundle(Bundle bundle, boolean virtualProvider) {
+-        for (String key : bundle.keySet()) {
++        for (String key : new java.util.ArrayList<>(bundle.keySet())) {
+             try {
+                 Object value = bundle.get(key);
+                 if (value == null) continue;
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java b/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java
+index ddefaac..0fd655a 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java
+@@ -1,12 +1,60 @@
+ package top.niunaijun.blackbox.utils;
+ 
++import android.os.Bundle;
++
++import java.lang.reflect.Constructor;
++import java.lang.reflect.Method;
++import java.util.ArrayList;
++
+ import top.niunaijun.blackbox.BlackBoxCore;
+ import top.niunaijun.blackbox.app.BActivityThread;
+ 
+ public final class HostIdentityArgs {
++    private static final String WORK_SOURCE = "android.os.WorkSource";
++
+     private HostIdentityArgs() {
+     }
+ 
++    public interface Identity {
++        String virtualPackage();
++
++        String hostPackage();
++
++        int virtualUid();
++
++        int hostUid();
++    }
++
++    public static final Identity RUNTIME = new Identity() {
++        @Override
++        public String virtualPackage() {
++            try {
++                return BActivityThread.getAppPackageName();
++            } catch (Throwable error) {
++                return null;
++            }
++        }
++
++        @Override
++        public String hostPackage() {
++            return BlackBoxCore.getHostPkg();
++        }
++
++        @Override
++        public int virtualUid() {
++            try {
++                return BActivityThread.getBUid();
++            } catch (Throwable error) {
++                return -1;
++            }
++        }
++
++        @Override
++        public int hostUid() {
++            return BlackBoxCore.getHostUid();
++        }
++    };
++
+     public static int replacePackage(Object[] args, String virtualPackage, String hostPackage) {
+         if (args == null || virtualPackage == null || hostPackage == null) {
+             return 0;
+@@ -22,18 +70,87 @@ public final class HostIdentityArgs {
+     }
+ 
+     public static void toHost(Object[] args) {
++        toHost(args, RUNTIME);
++    }
++
++    public static void toHost(Object[] args, Identity identity) {
+         if (args == null) {
+             return;
+         }
+-        String current = BActivityThread.getAppPackageName();
++        String current = identity.virtualPackage();
+         if (current == null) {
+             return;
+         }
+-        replacePackage(args, current, BlackBoxCore.getHostPkg());
++        replacePackage(args, current, identity.hostPackage());
++        for (int i = 0; i < args.length; i++) {
++            Object value = args[i];
++            if (value == null) {
++                continue;
++            }
++            if (isWorkSource(value)) {
++                args[i] = hostWorkSource(value, identity);
++            } else if (value instanceof Bundle) {
++                normalizeBundle((Bundle) value, identity);
++            }
++        }
+         try {
+             AttributionSourceUtils.fixAttributionSourceInArgs(args, false);
+         } catch (Throwable error) {
+             Slog.w("HostIdentityArgs", "AttributionSource normalization failed", error);
+         }
+     }
++
++    private static void normalizeBundle(Bundle bundle, Identity identity) {
++        try {
++            for (String key : new ArrayList<>(bundle.keySet())) {
++                Object value = bundle.get(key);
++                if (value != null && isWorkSource(value)) {
++                    Object replaced = hostWorkSource(value, identity);
++                    if (replaced instanceof android.os.Parcelable) {
++                        bundle.putParcelable(key, (android.os.Parcelable) replaced);
++                    }
++                }
++            }
++        } catch (Throwable error) {
++            Slog.w("HostIdentityArgs", "Bundle normalization failed", error);
++        }
++    }
++
++    public static boolean isWorkSource(Object value) {
++        return value != null && WORK_SOURCE.equals(value.getClass().getName());
++    }
++
++    public static boolean needsHostWorkSource(int[] uids, int hostUid) {
++        if (uids == null) {
++            return false;
++        }
++        for (int uid : uids) {
++            if (uid != hostUid) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static Object hostWorkSource(Object source, Identity identity) {
++        try {
++            int size = (Integer) source.getClass().getMethod("size").invoke(source);
++            if (size <= 0) {
++                return source;
++            }
++            Method getUid = source.getClass().getMethod("getUid", int.class);
++            int[] uids = new int[size];
++            for (int i = 0; i < size; i++) {
++                uids[i] = (Integer) getUid.invoke(source, i);
++            }
++            if (!needsHostWorkSource(uids, identity.hostUid())) {
++                return source;
++            }
++            Constructor<?> constructor = source.getClass().getConstructor(int.class, String.class);
++            return constructor.newInstance(identity.hostUid(), identity.hostPackage());
++        } catch (Throwable error) {
++            Slog.w("HostIdentityArgs", "WorkSource normalization failed", error);
++            return source;
++        }
++    }
+ }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/utils/SystemCallGuard.java b/Bcore/src/main/java/top/niunaijun/blackbox/utils/SystemCallGuard.java
+new file mode 100644
+index 0000000..6ccaeab
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/utils/SystemCallGuard.java
+@@ -0,0 +1,53 @@
++package top.niunaijun.blackbox.utils;
++
++import java.lang.reflect.InvocationTargetException;
++import java.lang.reflect.Method;
++
++import top.niunaijun.blackbox.fake.hook.PrimitiveDefaults;
++
++public final class SystemCallGuard {
++    private static final String TAG = "SystemCallGuard";
++
++    private SystemCallGuard() {
++    }
++
++    public static Object invoke(Object who, Method method, Object[] args, Object fallback) throws Throwable {
++        HostIdentityArgs.toHost(args);
++        return invokeGuarded(who, method, args, fallback);
++    }
++
++    public static Object invoke(Object who, Method method, Object[] args, Object fallback,
++                                HostIdentityArgs.Identity identity) throws Throwable {
++        HostIdentityArgs.toHost(args, identity);
++        return invokeGuarded(who, method, args, fallback);
++    }
++
++    public static Object invokeGuarded(Object who, Method method, Object[] args, Object fallback) throws Throwable {
++        try {
++            return method.invoke(who, args);
++        } catch (InvocationTargetException error) {
++            Throwable cause = error.getCause() != null ? error.getCause() : error;
++            if (cause instanceof SecurityException) {
++                Slog.w(TAG, method.getName() + " was refused by the system: " + cause.getMessage());
++                return fallbackFor(method, fallback);
++            }
++            throw cause;
++        }
++    }
++
++    public static Object invokeIfAllowed(Object who, Method method, Object[] args, boolean allowed,
++                                         Object fallback) throws Throwable {
++        if (!allowed) {
++            Slog.w(TAG, method.getName() + " skipped: the host does not hold the required permission");
++            return fallbackFor(method, fallback);
++        }
++        return invokeGuarded(who, method, args, fallback);
++    }
++
++    public static Object fallbackFor(Method method, Object fallback) {
++        if (fallback != null) {
++            return fallback;
++        }
++        return PrimitiveDefaults.of(method.getReturnType());
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SplitNamesTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SplitNamesTest.java
+new file mode 100644
+index 0000000..617821e
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SplitNamesTest.java
+@@ -0,0 +1,64 @@
++package top.niunaijun.blackbox.core.system.pm;
++
++import static org.junit.Assert.assertArrayEquals;
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import android.content.pm.ApplicationInfo;
++
++import org.junit.Test;
++
++public class SplitNamesTest {
++    @Test
++    public void namesAreDerivedFromSplitFileNames() {
++        String[] dirs = {
++                "/data/x/split/split_config.arm64_v8a.apk",
++                "/data/x/split/split_config.xxhdpi.apk",
++                "/data/x/split/feature.apk"
++        };
++        assertArrayEquals(new String[]{"config.arm64_v8a", "config.xxhdpi", "feature"}, SplitNames.derive(dirs));
++    }
++
++    @Test
++    public void derivedArrayAlwaysMatchesLengthAndHasNoNulls() {
++        String[] names = SplitNames.derive(new String[]{null, "/a/.apk", ""});
++        assertEquals(3, names.length);
++        assertEquals("split0", names[0]);
++        assertEquals("split1", names[1]);
++        assertEquals("split2", names[2]);
++    }
++
++    @Test
++    public void nullSplitDirsStayNull() {
++        assertNull(SplitNames.derive(null));
++    }
++
++    @Test
++    public void namesAreNeededOnlyWhenDirsPresentAndNamesMissingOrShort() {
++        assertTrue(SplitNames.needsNames(new String[]{"a"}, null));
++        assertTrue(SplitNames.needsNames(new String[]{"a", "b"}, new String[]{"a"}));
++        assertFalse(SplitNames.needsNames(new String[]{"a"}, new String[]{"a"}));
++        assertFalse(SplitNames.needsNames(null, null));
++    }
++
++    @Test
++    public void ensureFillsMissingSplitNames() {
++        ApplicationInfo info = new ApplicationInfo();
++        info.splitSourceDirs = new String[]{"/d/split_config.en.apk"};
++        info.splitNames = null;
++        SplitNames.ensure(info);
++        assertArrayEquals(new String[]{"config.en"}, info.splitNames);
++    }
++
++    @Test
++    public void ensureKeepsExistingNamesAndToleratesNull() {
++        ApplicationInfo info = new ApplicationInfo();
++        info.splitSourceDirs = new String[]{"/d/split_a.apk"};
++        info.splitNames = new String[]{"custom"};
++        SplitNames.ensure(info);
++        assertArrayEquals(new String[]{"custom"}, info.splitNames);
++        SplitNames.ensure(null);
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/JobArgsTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/JobArgsTest.java
+new file mode 100644
+index 0000000..a863a8a
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/JobArgsTest.java
+@@ -0,0 +1,26 @@
++package top.niunaijun.blackbox.fake.service;
++
++import static org.junit.Assert.assertEquals;
++
++import org.junit.Test;
++
++public class JobArgsTest {
++    @Test
++    public void namespaceStringBeforeJobIdIsSkipped() {
++        assertEquals(1, JobArgs.jobIdIndex(new Object[]{"namespace", 42}));
++        assertEquals(0, JobArgs.jobIdIndex(new Object[]{42}));
++        assertEquals(1, JobArgs.jobIdIndex(new Object[]{null, 42}));
++    }
++
++    @Test
++    public void missingJobInfoFallsBackToFirstArgument() {
++        assertEquals(0, JobArgs.jobInfoIndex(new Object[]{"namespace", "x"}));
++        assertEquals(0, JobArgs.jobInfoIndex(null));
++        assertEquals(0, JobArgs.jobInfoIndex(new Object[0]));
++    }
++
++    @Test
++    public void indexOfFindsTypeAfterNullNamespace() {
++        assertEquals(2, JobArgs.indexOf(new Object[]{null, "a", 5L}, Long.class, 0));
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/utils/SystemCallGuardTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/utils/SystemCallGuardTest.java
+new file mode 100644
+index 0000000..073a973
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/utils/SystemCallGuardTest.java
+@@ -0,0 +1,207 @@
++package top.niunaijun.blackbox.utils;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++import static org.junit.Assert.fail;
++
++import org.junit.Test;
++
++import java.lang.reflect.Method;
++
++public class SystemCallGuardTest {
++    public interface FakeSystemService {
++        boolean acquireLock(Object token, String tag, String packageName);
++
++        void updateLock(Object token, String packageName);
++
++        int count(String packageName);
++    }
++
++    static class StrictService implements FakeSystemService {
++        final String requiredPackage;
++        int calls;
++        String lastPackage;
++
++        StrictService(String requiredPackage) {
++            this.requiredPackage = requiredPackage;
++        }
++
++        private void check(String packageName) {
++            calls++;
++            lastPackage = packageName;
++            if (!requiredPackage.equals(packageName)) {
++                throw new SecurityException("Calling uid doesn't match source uid");
++            }
++        }
++
++        @Override
++        public boolean acquireLock(Object token, String tag, String packageName) {
++            check(packageName);
++            return true;
++        }
++
++        @Override
++        public void updateLock(Object token, String packageName) {
++            check(packageName);
++        }
++
++        @Override
++        public int count(String packageName) {
++            check(packageName);
++            return 7;
++        }
++    }
++
++    static final HostIdentityArgs.Identity IDENTITY = new HostIdentityArgs.Identity() {
++        @Override
++        public String virtualPackage() {
++            return "com.suno.android";
++        }
++
++        @Override
++        public String hostPackage() {
++            return "host.pkg";
++        }
++
++        @Override
++        public int virtualUid() {
++            return 10002;
++        }
++
++        @Override
++        public int hostUid() {
++            return 10386;
++        }
++    };
++
++    private static Method method(String name) throws Exception {
++        for (Method candidate : FakeSystemService.class.getMethods()) {
++            if (candidate.getName().equals(name)) {
++                return candidate;
++            }
++        }
++        throw new NoSuchMethodException(name);
++    }
++
++    @Test
++    public void virtualPackageIsReplacedWithHostBeforeSystemCall() throws Throwable {
++        StrictService service = new StrictService("host.pkg");
++        Object[] args = {new Object(), "WifiLock", "com.suno.android"};
++        Object result = SystemCallGuard.invoke(service, method("acquireLock"), args, Boolean.TRUE, IDENTITY);
++        assertEquals(Boolean.TRUE, result);
++        assertEquals("host.pkg", service.lastPackage);
++        assertEquals("WifiLock", args[1]);
++    }
++
++    @Test
++    public void securityExceptionFromSystemBecomesFallback() throws Throwable {
++        StrictService service = new StrictService("someone.else");
++        Object[] args = {new Object(), "WifiLock", "com.suno.android"};
++        Object result = SystemCallGuard.invoke(service, method("acquireLock"), args, Boolean.TRUE, IDENTITY);
++        assertEquals(Boolean.TRUE, result);
++        assertEquals(1, service.calls);
++    }
++
++    @Test
++    public void securityExceptionOnVoidMethodReturnsNull() throws Throwable {
++        StrictService service = new StrictService("someone.else");
++        Object[] args = {new Object(), "com.suno.android"};
++        assertNull(SystemCallGuard.invoke(service, method("updateLock"), args, null, IDENTITY));
++    }
++
++    @Test
++    public void primitiveReturnFallsBackToDefault() throws Throwable {
++        StrictService service = new StrictService("someone.else");
++        Object[] args = {"com.suno.android"};
++        assertEquals(0, SystemCallGuard.invoke(service, method("count"), args, null, IDENTITY));
++    }
++
++    @Test
++    public void otherExceptionsAreRethrown() throws Throwable {
++        FakeSystemService service = new StrictService("host.pkg") {
++            @Override
++            public int count(String packageName) {
++                throw new IllegalStateException("boom");
++            }
++        };
++        try {
++            SystemCallGuard.invokeGuarded(service, method("count"), new Object[]{"host.pkg"}, null);
++            fail("IllegalStateException expected");
++        } catch (IllegalStateException expected) {
++            assertEquals("boom", expected.getMessage());
++        }
++    }
++
++    @Test
++    public void callIsSkippedWhenNotAllowed() throws Throwable {
++        StrictService service = new StrictService("host.pkg");
++        Object[] args = {new Object(), "host.pkg"};
++        assertNull(SystemCallGuard.invokeIfAllowed(service, method("updateLock"), args, false, null));
++        assertEquals(0, service.calls);
++    }
++
++    @Test
++    public void callRunsWhenAllowed() throws Throwable {
++        StrictService service = new StrictService("host.pkg");
++        Object[] args = {"host.pkg"};
++        assertEquals(7, SystemCallGuard.invokeIfAllowed(service, method("count"), args, true, null));
++        assertEquals(1, service.calls);
++    }
++
++    @Test
++    public void allowedCallStillSwallowsSystemRefusal() throws Throwable {
++        StrictService service = new StrictService("someone.else");
++        Object[] args = {new Object(), "host.pkg"};
++        assertNull(SystemCallGuard.invokeIfAllowed(service, method("updateLock"), args, true, null));
++        assertEquals(1, service.calls);
++    }
++
++    @Test
++    public void workSourceIsReplacedOnlyWhenForeignUidPresent() {
++        assertTrue(HostIdentityArgs.needsHostWorkSource(new int[]{10002}, 10386));
++        assertTrue(HostIdentityArgs.needsHostWorkSource(new int[]{10386, 10002}, 10386));
++        assertFalse(HostIdentityArgs.needsHostWorkSource(new int[]{10386}, 10386));
++        assertFalse(HostIdentityArgs.needsHostWorkSource(new int[0], 10386));
++        assertFalse(HostIdentityArgs.needsHostWorkSource(null, 10386));
++    }
++
++    @Test
++    public void toHostKeepsOtherStringsAndNullArguments() {
++        Object[] args = {null, "com.suno.android", "com.suno.android.player", 5};
++        HostIdentityArgs.toHost(args, IDENTITY);
++        assertNull(args[0]);
++        assertEquals("host.pkg", args[1]);
++        assertEquals("com.suno.android.player", args[2]);
++        assertEquals(5, args[3]);
++    }
++
++    @Test
++    public void toHostWithoutVirtualPackageChangesNothing() {
++        HostIdentityArgs.Identity none = new HostIdentityArgs.Identity() {
++            @Override
++            public String virtualPackage() {
++                return null;
++            }
++
++            @Override
++            public String hostPackage() {
++                return "host.pkg";
++            }
++
++            @Override
++            public int virtualUid() {
++                return -1;
++            }
++
++            @Override
++            public int hostUid() {
++                return 10386;
++            }
++        };
++        Object[] args = {"com.suno.android"};
++        HostIdentityArgs.toHost(args, none);
++        assertEquals("com.suno.android", args[0]);
++    }
++}
