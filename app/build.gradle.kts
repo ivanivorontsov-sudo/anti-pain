@@ -4,8 +4,8 @@ plugins {
     id("com.android.application")
 }
 
-val appVersionCode = 18
-val appVersionName = "1.8.8"
+val appVersionCode = 19
+val appVersionName = "1.8.9"
 
 base {
     archivesName.set("CloneStudio-v$appVersionName")
@@ -27,7 +27,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ru.ivanivorontsov.antipain.realme15.v188"
+        applicationId = "ru.ivanivorontsov.antipain.realme15.v189"
         minSdk = 26
         targetSdk = 28
         versionCode = appVersionCode
