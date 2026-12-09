@@ -84,6 +84,22 @@
             android:exported="false"
             android:parentActivityName=".SettingsActivity" />
 
+        <activity
+            android:name=".OAuthRedirectActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="clerk" />
+                <data android:scheme="com.suno.android" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".InstallStatusReceiver"
             android:exported="false" />

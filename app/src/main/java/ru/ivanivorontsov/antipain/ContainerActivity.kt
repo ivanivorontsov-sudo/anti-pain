@@ -49,6 +49,8 @@ class ContainerActivity : AppCompatActivity() {
     private lateinit var addAppsButton: MaterialButton
     private lateinit var newSpaceButton: MaterialButton
     private lateinit var googleServicesButton: MaterialButton
+    private lateinit var microGButton: MaterialButton
+    private lateinit var microGSettingsButton: MaterialButton
 
     private var googleServicesSupportedOnDevice = false
     private var googleServicesInstalledInProfile = false
@@ -152,6 +154,22 @@ class ContainerActivity : AppCompatActivity() {
         }
         column.addView(appsHost, matchWidth(top = 18))
 
+        microGButton = actionButton(R.string.container_microg_install).apply {
+            setOnClickListener { installMicroG() }
+        }
+        microGSettingsButton = actionButton(R.string.container_microg_settings).apply {
+            visibility = View.GONE
+            setOnClickListener { MicroGInstaller.openSettings(activeProfile) }
+        }
+        val microGRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(microGButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(microGSettingsButton, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            })
+        }
+        column.addView(microGRow, matchWidth(top = 12))
+
         googleServicesButton = actionButton(R.string.container_google_services).apply {
             visibility = View.GONE
             setOnClickListener { connectGoogleServices() }
@@ -212,6 +230,8 @@ class ContainerActivity : AppCompatActivity() {
     private fun showMainMenu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, getString(R.string.container_google_services))
+            menu.add(0, 4, 3, getString(R.string.container_microg_install))
+            menu.add(0, 5, 4, getString(R.string.container_microg_settings))
             menu.add(0, 2, 1, getString(R.string.container_create_space))
             menu.add(0, 3, 2, getString(R.string.container_add_apps))
             setOnMenuItemClickListener { item ->
@@ -219,6 +239,8 @@ class ContainerActivity : AppCompatActivity() {
                     1 -> connectGoogleServices()
                     2 -> createSpace()
                     3 -> chooseApps()
+                    4 -> installMicroG()
+                    5 -> MicroGInstaller.openSettings(activeProfile)
                 }
                 true
             }
@@ -279,6 +301,7 @@ class ContainerActivity : AppCompatActivity() {
                         apps = apps,
                         googleServicesSupported = googleServicesSupported,
                         googleServicesInstalled = googleServicesInstalled,
+                        microGInstalled = MicroGInstaller.isInstalled(selected),
                     )
                 }
             }
@@ -305,6 +328,10 @@ class ContainerActivity : AppCompatActivity() {
                         state.googleServicesInstalled -> R.string.container_google_services_repair
                         else -> R.string.container_google_services
                     },
+                )
+                microGSettingsButton.visibility = if (state.microGInstalled) View.VISIBLE else View.GONE
+                microGButton.setText(
+                    if (state.microGInstalled) R.string.container_microg_update else R.string.container_microg_install,
                 )
                 renderProfiles()
                 renderApps(state.apps)
@@ -333,6 +360,7 @@ class ContainerActivity : AppCompatActivity() {
         val apps: List<VirtualApp>,
         val googleServicesSupported: Boolean,
         val googleServicesInstalled: Boolean,
+        val microGInstalled: Boolean,
     )
 
     private fun renderProfiles() {
@@ -638,6 +666,40 @@ class ContainerActivity : AppCompatActivity() {
                         refreshScreen()
                     }.onFailure {
                         showError(it.message ?: getString(R.string.container_google_services_install_failed))
+                        refreshScreen()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun installMicroG() {
+        val targetProfile = activeProfile
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.container_microg_title)
+            .setMessage(R.string.container_microg_confirm)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.container_microg_install) { _, _ ->
+                microGButton.isEnabled = false
+                lifecycleScope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            MicroGInstaller(applicationContext).install(targetProfile) { step ->
+                                runOnUiThread {
+                                    statusText.visibility = View.VISIBLE
+                                    statusText.text = getString(R.string.container_microg_progress, step)
+                                }
+                            }
+                        }
+                    }
+                    microGButton.isEnabled = true
+                    statusText.visibility = View.GONE
+                    result.onSuccess { bundle ->
+                        toast(getString(R.string.container_microg_done, bundle.version))
+                        AppRepository.invalidate()
+                        refreshScreen()
+                    }.onFailure {
+                        showError(getString(R.string.container_microg_failed, it.message ?: it.javaClass.simpleName))
                         refreshScreen()
                     }
                 }

@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.8.6 • виртуальные пространства и APK-копии</string>
+    <string name="settings_about_desc">v1.8.7 • виртуальные пространства и APK-копии</string>
     <string name="settings_dark_only">Clone Studio использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.8.6</string>
+    <string name="version_label">v1.8.7</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
@@ -311,4 +311,13 @@
 
 Попробуй добавить исходное приложение в отдельный профиль Android: там оно устанавливается без изменения APK и сертификата.</string>
     <string name="protected_app_open_container">Открыть контейнер</string>
+    <string name="container_microg_install">Установить microG</string>
+    <string name="container_microg_update">Обновить microG</string>
+    <string name="container_microg_settings">microG Settings</string>
+    <string name="container_microg_title">microG в контейнере</string>
+    <string name="container_microg_confirm">Clone Studio скачает последний официальный выпуск microG Services (com.google.android.gms) и microG Companion (com.android.vending) со страницы github.com/microg/GmsCore, сверит SHA-256 с данными GitHub и установит их в это пространство вместо скопированных с телефона Google-компонентов. Скачивается около 110 МБ. После установки открой microG Settings, проверь Self-Check и войди в Google-аккаунт.</string>
+    <string name="container_microg_progress">microG: %1$s…</string>
+    <string name="container_microg_done">microG %1$s установлен. Открой microG Settings и проверь Self-Check.</string>
+    <string name="container_microg_failed">Не удалось установить microG: %1$s</string>
+    <string name="oauth_redirect_missing">Ни одно приложение в контейнере не принимает эту ссылку входа.</string>
 </resources>

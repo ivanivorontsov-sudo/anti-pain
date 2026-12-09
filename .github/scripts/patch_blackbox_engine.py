@@ -5,6 +5,7 @@ The upstream submodule is kept intact and its original license notices remain
 in place. This script applies narrow, checked changes only during CI checkout.
 """
 from pathlib import Path
+import subprocess
 import sys
 
 BASE = Path("vendor/MaxCloner/Bcore/src/main/java/top/niunaijun/blackbox")
@@ -2185,6 +2186,20 @@ def patch_package_installer_sessions_proxy() -> None:
     write(path, content)
 
 
+PATCH_DIR = Path(".github/patches")
+
+
+def apply_reviewed_patch_files() -> None:
+    engine = Path("vendor/MaxCloner")
+    patches = sorted(PATCH_DIR.glob("*.patch"))
+    if not patches:
+        raise RuntimeError("No reviewed engine patch files were found")
+    for patch in patches:
+        target = str(patch.resolve())
+        subprocess.run(["git", "-C", str(engine), "apply", "--check", target], check=True)
+        subprocess.run(["git", "-C", str(engine), "apply", target], check=True)
+
+
 def main() -> int:
     try:
         patch_crash_handlers()
@@ -2214,6 +2229,7 @@ def main() -> int:
         patch_android16_hidden_api_bypass_bootstrap()
         patch_broadcast_user_routing()
         patch_agp9_bcore_aidl_list()
+        apply_reviewed_patch_files()
         print(
             "Applied Anti-Pain engine fixes: safe launch-intent resolution, "
             "virtual Google providers and authentic package metadata, declared "
@@ -2222,8 +2238,9 @@ def main() -> int:
             "virtual-only Google accounts, strict provider process ownership, "
             "post-install component resolver refresh, early hidden-API bootstrap, "
             "safe early-broadcast classloader fallback, host-user broadcast routing, "
-            "transparent GMS calls, and complete "
-            "split/native-library import."
+            "transparent GMS calls, complete split/native-library import, "
+            "Android 15/16 permission signatures, microG signature spoofing, "
+            "credential-manager fallback and host audio identity."
         )
         return 0
     except Exception as error:
