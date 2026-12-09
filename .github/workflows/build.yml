@@ -143,13 +143,16 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon
 
       - name: Validate built APK metadata and filename
-        if: startsWith(github.ref, 'refs/heads/release/')
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="${GITHUB_REF_NAME#release/}"
+          if [[ "$GITHUB_REF" == refs/heads/release/* ]]; then
+            VERSION="${GITHUB_REF_NAME#release/}"
+          else
+            VERSION="$(sed -nE 's/^val appVersionName = "([^"]+)"$/\1/p' app/build.gradle.kts)"
+          fi
           APK_DIR="app/build/outputs/apk/release"
-          mapfile -t APK_FILES < <(find "$APK_DIR" -maxdepth 1 -type f -name '*-release.apk' -print)
+          mapfile -t APK_FILES < <(find "$APK_DIR" -maxdepth 1 -type f -name 'CloneStudio-*-release.apk' -print)
           if [[ "${#APK_FILES[@]}" -ne 1 ]]; then
             echo "Expected exactly one release APK in $APK_DIR; found ${#APK_FILES[@]}."
             printf '%s\n' "${APK_FILES[@]}"

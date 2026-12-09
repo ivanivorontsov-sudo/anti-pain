@@ -1,0 +1,1683 @@
+diff --git a/Bcore/build.gradle b/Bcore/build.gradle
+index ac4e60f..7c5c21d 100644
+--- a/Bcore/build.gradle
++++ b/Bcore/build.gradle
+@@ -106,6 +106,7 @@ dependencies {
+     implementation 'com.moandjiezana.toml:toml4j:0.7.2'
+ 
+     implementation 'com.github.tiann:FreeReflection:3.2.2'
++    testImplementation 'junit:junit:4.13.2'
+ 
+ 
+ 
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java b/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
+index f3a4460..5d67b6c 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/app/BActivityThread.java
+@@ -355,6 +355,25 @@ public class BActivityThread extends IBActivityThread.Stub {
+         }
+     }
+ 
++    private static Application makeFrameworkApplication(Object loadedApk) {
++        try {
++            Method method = loadedApk.getClass().getDeclaredMethod(
++                    "makeApplication", boolean.class, android.app.Instrumentation.class);
++            method.setAccessible(true);
++            Object result = method.invoke(loadedApk, false, null);
++            if (result instanceof Application) {
++                return (Application) result;
++            }
++            Slog.w(TAG, "LoadedApk.makeApplication returned " + result);
++        } catch (java.lang.reflect.InvocationTargetException error) {
++            Throwable cause = error.getCause() != null ? error.getCause() : error;
++            Slog.e(TAG, "LoadedApk.makeApplication failed: " + cause, cause);
++        } catch (Throwable error) {
++            Slog.e(TAG, "LoadedApk.makeApplication is not callable", error);
++        }
++        return null;
++    }
++
+     public synchronized void handleBindApplication(String packageName, String processName) {
+         if (isInit())
+             return;
+@@ -428,12 +447,8 @@ public class BActivityThread extends IBActivityThread.Stub {
+             onBeforeCreateApplication(packageName, processName, packageContext);
+             
+             
+-            try {
+-                application = BRLoadedApk.get(loadedApk).makeApplication(false, null);
+-            } catch (Exception makeAppException) {
+-                Slog.e(TAG, "Failed to makeApplication, trying fallback approach", makeAppException);
+-                application = null;
+-            }
++            top.niunaijun.blackbox.fake.service.VirtualPermissionResolver.disableFrameworkPermissionCaches();
++            application = makeFrameworkApplication(loadedApk);
+             
+             
+             if (application == null) {
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/accounts/BAccountManagerService.java b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/accounts/BAccountManagerService.java
+index f6b0b56..f38d836 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/accounts/BAccountManagerService.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/accounts/BAccountManagerService.java
+@@ -686,7 +686,7 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
+ 
+     @Override
+     public void addAccountAsUser(IAccountManagerResponse response, String accountType, String authTokenType, String[] requiredFeatures, boolean expectActivityLaunch, Bundle options, int userId) throws RemoteException {
+-        
++        addAccount(response, accountType, authTokenType, requiredFeatures, expectActivityLaunch, options, userId);
+     }
+ 
+     @Override
+@@ -1373,15 +1373,30 @@ public class BAccountManagerService extends IBAccountManagerService.Stub impleme
+         }
+     }
+ 
+-    public void loadAuthenticatorCache(String packageName) {
+-        mAuthenticatorCache.authenticators.clear();
++    public synchronized void loadAuthenticatorCache(String packageName) {
+         Intent intent = new Intent(AccountManager.ACTION_AUTHENTICATOR_INTENT);
+         if (packageName != null) {
+             intent.setPackage(packageName);
+         }
++        java.util.Map<String, AuthenticatorInfo> fresh = new java.util.HashMap<>();
+         generateServicesMap(
+                 mPms.queryIntentServices(intent, PackageManager.GET_META_DATA, BUserHandle.USER_ALL),
+-                mAuthenticatorCache.authenticators, new RegisteredServicesParser());
++                fresh, new RegisteredServicesParser());
++        if (packageName == null) {
++            mAuthenticatorCache.authenticators.clear();
++        } else {
++            java.util.Iterator<java.util.Map.Entry<String, AuthenticatorInfo>> iterator =
++                    mAuthenticatorCache.authenticators.entrySet().iterator();
++            while (iterator.hasNext()) {
++                AuthenticatorInfo info = iterator.next().getValue();
++                if (info != null && info.serviceInfo != null
++                        && packageName.equals(info.serviceInfo.packageName)) {
++                    iterator.remove();
++                }
++            }
++        }
++        mAuthenticatorCache.authenticators.putAll(fresh);
++        Slog.d(TAG, "Virtual authenticators: " + mAuthenticatorCache.authenticators.keySet());
+     }
+ 
+     private void generateServicesMap(List<ResolveInfo> services, Map<String, AuthenticatorInfo> map,
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
+index 3a53abc..9d384ba 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/PackageManagerCompat.java
+@@ -212,6 +212,7 @@ public class PackageManagerCompat {
+                 }
+             }
+         }
++        SignatureSpoof.apply(pi, p, flags);
+         return pi;
+     }
+ 
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoof.java b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoof.java
+new file mode 100644
+index 0000000..e645df0
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoof.java
+@@ -0,0 +1,124 @@
++package top.niunaijun.blackbox.core.system.pm;
++
++import android.annotation.SuppressLint;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.Signature;
++import android.content.pm.SigningInfo;
++import android.os.Build;
++import android.os.Bundle;
++
++import java.lang.reflect.Constructor;
++import java.util.Collections;
++import java.util.List;
++
++import top.niunaijun.blackbox.fake.service.VirtualPermissionResolver;
++import top.niunaijun.blackbox.utils.Slog;
++
++public final class SignatureSpoof {
++    public static final String TAG = "SignatureSpoof";
++    public static final String META_FAKE_SIGNATURE = "fake-signature";
++    public static final int SCHEME_V3 = 3;
++
++    private SignatureSpoof() {
++    }
++
++    public static boolean isHex(String value) {
++        if (value == null || value.length() < 2 || (value.length() & 1) != 0) {
++            return false;
++        }
++        for (int i = 0; i < value.length(); i++) {
++            if (Character.digit(value.charAt(i), 16) < 0) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    public static String fakeSignatureHex(String packageName, List<String> requestedPermissions, String metaValue) {
++        if (!VirtualPermissionResolver.isSignatureSpoofPackage(packageName)) {
++            return null;
++        }
++        if (requestedPermissions == null
++                || !requestedPermissions.contains(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE)) {
++            return null;
++        }
++        if (metaValue == null) {
++            return null;
++        }
++        String hex = metaValue.trim();
++        return isHex(hex) ? hex : null;
++    }
++
++    public static String fakeSignatureHex(BPackage p) {
++        if (p == null) {
++            return null;
++        }
++        Bundle meta = p.mAppMetaData;
++        Object value = meta == null ? null : meta.get(META_FAKE_SIGNATURE);
++        return fakeSignatureHex(p.packageName, p.requestedPermissions,
++                value instanceof CharSequence ? value.toString() : null);
++    }
++
++    public static void apply(PackageInfo pi, BPackage p, int flags) {
++        if (pi == null) {
++            return;
++        }
++        String hex = fakeSignatureHex(p);
++        if (hex != null) {
++            applyHex(pi, hex, flags, Build.VERSION.SDK_INT);
++        }
++    }
++
++    @SuppressLint("NewApi")
++    public static boolean applyHex(PackageInfo pi, String hex, int flags, int sdkInt) {
++        if (pi == null || !isHex(hex)) {
++            return false;
++        }
++        Signature signature;
++        try {
++            signature = new Signature(hex);
++        } catch (Throwable error) {
++            Slog.w(TAG, "Invalid fake-signature", error);
++            return false;
++        }
++        if ((flags & PackageManager.GET_SIGNATURES) != 0) {
++            pi.signatures = new Signature[]{signature};
++        }
++        if (sdkInt >= 28 && (flags & PackageManager.GET_SIGNING_CERTIFICATES) != 0) {
++            SigningInfo info = createSigningInfo(signature, sdkInt);
++            if (info != null) {
++                pi.signingInfo = info;
++            }
++        }
++        return true;
++    }
++
++    @SuppressLint("NewApi")
++    public static SigningInfo createSigningInfo(Signature signature, int sdkInt) {
++        if (sdkInt >= 35) {
++            try {
++                return new SigningInfo(SCHEME_V3, Collections.singletonList(signature), null, null);
++            } catch (Throwable error) {
++                Slog.w(TAG, "Public SigningInfo constructor failed", error);
++            }
++        }
++        String[] detailClasses = {
++                "android.content.pm.SigningDetails",
++                "android.content.pm.PackageParser$SigningDetails",
++        };
++        for (String className : detailClasses) {
++            try {
++                Class<?> detailsClass = Class.forName(className);
++                Constructor<?> detailsConstructor = detailsClass.getDeclaredConstructor(Signature[].class, int.class);
++                detailsConstructor.setAccessible(true);
++                Object details = detailsConstructor.newInstance(new Signature[]{signature}, SCHEME_V3);
++                Constructor<SigningInfo> infoConstructor = SigningInfo.class.getDeclaredConstructor(detailsClass);
++                infoConstructor.setAccessible(true);
++                return infoConstructor.newInstance(details);
++            } catch (Throwable ignored) {
++            }
++        }
++        return null;
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/frameworks/BPackageManager.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/frameworks/BPackageManager.java
+index e9dff11..ab15d2c 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/frameworks/BPackageManager.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/frameworks/BPackageManager.java
+@@ -413,6 +413,19 @@ public class BPackageManager extends BlackManager<IBPackageManagerService> {
+         }
+     }
+ 
++    public List<ResolveInfo> queryIntentServices(Intent intent, int flags, int userId) {
++        try {
++            IBPackageManagerService service = getService();
++            if (service != null) {
++                List<ResolveInfo> result = service.queryIntentServices(intent, flags, userId);
++                return result == null ? Collections.<ResolveInfo>emptyList() : result;
++            }
++        } catch (Exception e) {
++            Log.w(TAG, "queryIntentServices failed", e);
++        }
++        return Collections.emptyList();
++    }
++
+     public List<ResolveInfo> queryIntentActivities(Intent intent, int flags, String resolvedType, int userId) {
+         
+         if (transactionThrottler.shouldThrottle()) {
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/ClassInvocationStub.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/ClassInvocationStub.java
+index 6c72178..7b8c8e0 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/ClassInvocationStub.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/ClassInvocationStub.java
+@@ -128,6 +128,6 @@ public abstract class ClassInvocationStub implements InvocationHandler, IInjectH
+         }
+         result = methodHook.hook(mBase, method, args);
+         result = methodHook.afterHook(result);
+-        return result;
++        return PrimitiveDefaults.orDefault(result, method.getReturnType());
+     }
+ }
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/HookManager.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/HookManager.java
+index fab42ba..32cd0a2 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/HookManager.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/HookManager.java
+@@ -61,6 +61,7 @@ import top.niunaijun.blackbox.fake.service.INetworkManagementServiceProxy;
+ import top.niunaijun.blackbox.fake.service.INotificationManagerProxy;
+ import top.niunaijun.blackbox.fake.service.IPackageManagerProxy;
+ import top.niunaijun.blackbox.fake.service.IPermissionManagerProxy;
++import top.niunaijun.blackbox.fake.service.ICredentialManagerProxy;
+ import top.niunaijun.blackbox.fake.service.IPersistentDataBlockServiceProxy;
+ import top.niunaijun.blackbox.fake.service.IPhoneSubInfoProxy;
+ import top.niunaijun.blackbox.fake.service.IPowerManagerProxy;
+@@ -182,6 +183,10 @@ public class HookManager {
+             if (BuildCompat.isR()) {
+                 addInjector(new IPermissionManagerProxy());
+             }
++
++            if (android.os.Build.VERSION.SDK_INT >= 34) {
++                addInjector(new ICredentialManagerProxy());
++            }
+             
+             if (BuildCompat.isQ()) {
+                 addInjector(new IActivityTaskManagerProxy());
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaults.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaults.java
+new file mode 100644
+index 0000000..f8aeee3
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaults.java
+@@ -0,0 +1,23 @@
++package top.niunaijun.blackbox.fake.hook;
++
++public final class PrimitiveDefaults {
++    private PrimitiveDefaults() {
++    }
++
++    public static Object of(Class<?> type) {
++        if (type == null || !type.isPrimitive() || type == void.class) return null;
++        if (type == boolean.class) return Boolean.FALSE;
++        if (type == byte.class) return (byte) 0;
++        if (type == short.class) return (short) 0;
++        if (type == char.class) return (char) 0;
++        if (type == int.class) return 0;
++        if (type == long.class) return 0L;
++        if (type == float.class) return 0.0f;
++        return 0.0d;
++    }
++
++    public static Object orDefault(Object value, Class<?> type) {
++        if (value != null) return value;
++        return of(type);
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/AudioPermissionProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/AudioPermissionProxy.java
+index 786748b..8445650 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/AudioPermissionProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/AudioPermissionProxy.java
+@@ -52,6 +52,14 @@ public class AudioPermissionProxy extends BinderInvocationStub {
+         replaceSystemService("audio");
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
+     @Override
+     public boolean isBadEnv() {
+         return false;
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
+index e420fcd..844ab4e 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IActivityManagerProxy.java
+@@ -42,6 +42,7 @@ import top.niunaijun.blackbox.fake.frameworks.BPackageManager;
+ import top.niunaijun.blackbox.fake.hook.ClassInvocationStub;
+ import top.niunaijun.blackbox.fake.hook.MethodHook;
+ import top.niunaijun.blackbox.fake.hook.ProxyMethod;
++import top.niunaijun.blackbox.fake.hook.ProxyMethods;
+ import top.niunaijun.blackbox.fake.hook.ScanClass;
+ import top.niunaijun.blackbox.fake.service.base.PkgMethodProxy;
+ import top.niunaijun.blackbox.fake.service.context.providers.ContentProviderStub;
+@@ -121,32 +122,36 @@ public class IActivityManagerProxy extends ClassInvocationStub {
+     }
+ 
+     private static Object safeDefaultForReturnType(Class<?> returnType) {
+-        if (returnType == null || returnType == void.class) return null;
+-        if (returnType == boolean.class) return false;
+-        if (returnType == byte.class) return (byte) 0;
+-        if (returnType == short.class) return (short) 0;
+-        if (returnType == int.class) return 0;
+-        if (returnType == long.class) return 0L;
+-        if (returnType == float.class) return 0.0f;
+-        if (returnType == double.class) return 0.0d;
+-        if (returnType == char.class) return (char) 0;
+-        return null;
+-    }
+-
+-    @ProxyMethod("checkPermission")
++        return top.niunaijun.blackbox.fake.hook.PrimitiveDefaults.of(returnType);
++    }
++
++    @ProxyMethods({"checkPermission", "checkPermissionForDevice", "checkPermissionWithToken"})
+     public static class CheckPermission extends MethodHook {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+-            if (args != null && args.length >= 3 && args[0] instanceof String
+-                    && args[2] instanceof Integer
+-                    && ((Integer) args[2]).intValue() == BActivityThread.getBUid()) {
+-                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+-                        (String) args[0], BActivityThread.getAppPackageName());
+-                if (result != null) {
+-                    return result;
++            VirtualPermissionResolver.Query query = VirtualPermissionResolver.parseActivityManagerCheck(args);
++            if (query == null) {
++                return method.invoke(who, args);
++            }
++            int uid = (Integer) args[query.uidIndex];
++            if (VirtualPermissionResolver.isCurrentProcessUid(uid)) {
++                String permission = query.permission;
++                if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
++                        || permission.equals(Manifest.permission.SEND_SMS)
++                        || isAudioPermission(permission)
++                        || isStorageOrMediaPermission(permission)) {
++                    return PackageManager.PERMISSION_GRANTED;
+                 }
+             }
+-            return method.invoke(who, args);
++            return VirtualPermissionResolver.checkUid(who, method, args, query);
++        }
++    }
++
++    @ProxyMethods({"getCurrentUserId"})
++    public static class GetCurrentUserId extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            return currentUserIdForVirtualProcess();
+         }
+     }
+ 
+@@ -851,34 +856,6 @@ public class IActivityManagerProxy extends ClassInvocationStub {
+         }
+     }
+ 
+-    @ProxyMethod("checkPermission")
+-    public static class checkPermission extends MethodHook {
+-        @Override
+-        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+-            MethodParameterUtils.replaceLastUid(args);
+-            String permission = (String) args[0];
+-            if (permission.equals(Manifest.permission.ACCOUNT_MANAGER)
+-                    || permission.equals(Manifest.permission.SEND_SMS)) {
+-                return PackageManager.PERMISSION_GRANTED;
+-            }
+-            
+-            
+-            if (isAudioPermission(permission)) {
+-                Slog.d(TAG, "ActivityManager checkPermission: Granting audio permission: " + permission);
+-                return PackageManager.PERMISSION_GRANTED;
+-            }
+-
+-            
+-            if (isStorageOrMediaPermission(permission)) {
+-                Slog.d(TAG, "ActivityManager checkPermission: Granting storage/media permission: " + permission);
+-                return PackageManager.PERMISSION_GRANTED;
+-            }
+-            
+-            return method.invoke(who, args);
+-        }
+-    }
+-
+-    
+     private static boolean isAudioPermission(String permission) {
+         if (permission == null) return false;
+         return permission.equals(Manifest.permission.RECORD_AUDIO)
+@@ -905,6 +882,10 @@ public class IActivityManagerProxy extends ClassInvocationStub {
+     }
+ 
+     
++    static int currentUserIdForVirtualProcess() {
++        return Math.max(0, BActivityThread.getUserId());
++    }
++
+     private static boolean isStorageOrMediaPermission(String permission) {
+         if (permission == null) return false;
+         if (permission.equals(Manifest.permission.READ_EXTERNAL_STORAGE)
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IAudioServiceProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IAudioServiceProxy.java
+index ddebd8c..6316313 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IAudioServiceProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IAudioServiceProxy.java
+@@ -77,6 +77,14 @@ public class IAudioServiceProxy extends BinderInvocationStub {
+         replaceSystemService(Context.AUDIO_SERVICE);
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
+     @Override
+     public boolean isBadEnv() {
+         return false;
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ICredentialManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ICredentialManagerProxy.java
+new file mode 100644
+index 0000000..4172c4b
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/ICredentialManagerProxy.java
+@@ -0,0 +1,199 @@
++package top.niunaijun.blackbox.fake.service;
++
++import android.os.IBinder;
++
++import java.lang.reflect.Method;
++
++import black.android.os.BRServiceManager;
++import top.niunaijun.blackbox.BlackBoxCore;
++import top.niunaijun.blackbox.app.BActivityThread;
++import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
++import top.niunaijun.blackbox.fake.hook.MethodHook;
++import top.niunaijun.blackbox.fake.hook.ProxyMethod;
++import top.niunaijun.blackbox.fake.hook.ProxyMethods;
++import top.niunaijun.blackbox.utils.Slog;
++
++public class ICredentialManagerProxy extends BinderInvocationStub {
++    public static final String TAG = "ICredentialManagerProxy";
++    public static final String SERVICE = "credential";
++    public static final String NO_CREDENTIAL = "android.credentials.GetCredentialException.TYPE_NO_CREDENTIAL";
++    public static final String NO_CREATE_OPTIONS = "android.credentials.CreateCredentialException.TYPE_NO_CREATE_OPTIONS";
++    public static final String UNAVAILABLE_MESSAGE =
++            "The system credential service is not available to apps inside the virtual container";
++
++    public ICredentialManagerProxy() {
++        super(BRServiceManager.get().getService(SERVICE));
++    }
++
++    @Override
++    protected Object getWho() {
++        IBinder binder = BRServiceManager.get().getService(SERVICE);
++        if (binder == null) {
++            return null;
++        }
++        try {
++            Class<?> stub = Class.forName("android.credentials.ICredentialManager$Stub");
++            return stub.getMethod("asInterface", IBinder.class).invoke(null, binder);
++        } catch (Throwable error) {
++            Slog.w(TAG, "ICredentialManager is unavailable", error);
++            return null;
++        }
++    }
++
++    @Override
++    protected void inject(Object baseInvocation, Object proxyInvocation) {
++        replaceSystemService(SERVICE);
++    }
++
++    @Override
++    public boolean isBadEnv() {
++        return false;
++    }
++
++    public static boolean isVirtualCaller() {
++        return BActivityThread.getAppPackageName() != null;
++    }
++
++    public static boolean hasVirtualGoogleServices() {
++        try {
++            return BlackBoxCore.get().isInstalled("com.google.android.gms", BActivityThread.getUserId());
++        } catch (Throwable error) {
++            return false;
++        }
++    }
++
++    public static boolean deliverError(Object callback, String type, String message) {
++        if (callback == null) {
++            return false;
++        }
++        try {
++            Method onError = callback.getClass().getMethod("onError", String.class, String.class);
++            onError.invoke(callback, type, message);
++            return true;
++        } catch (Throwable error) {
++            Slog.w(TAG, "Could not deliver credential error", error);
++            return false;
++        }
++    }
++
++    public static boolean isCredentialCallback(Class<?> type) {
++        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
++            for (Class<?> item : current.getInterfaces()) {
++                String name = item.getName();
++                if (name.startsWith("android.credentials.I") && name.endsWith("Callback")) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
++    public static Object findCallback(Object[] args) {
++        if (args == null) {
++            return null;
++        }
++        for (Object arg : args) {
++            if (arg == null) {
++                continue;
++            }
++            if (isCredentialCallback(arg.getClass())) {
++                return arg;
++            }
++        }
++        return null;
++    }
++
++    public static void replaceCallingPackage(Object[] args) {
++        String current = BActivityThread.getAppPackageName();
++        if (args == null || current == null) {
++            return;
++        }
++        for (int i = args.length - 1; i >= 0; i--) {
++            if (current.equals(args[i])) {
++                args[i] = BlackBoxCore.getHostPkg();
++                return;
++            }
++        }
++    }
++
++    static Object forwardOrFail(Object who, Method method, Object[] args, String errorType) throws Throwable {
++        Object callback = findCallback(args);
++        if (!isVirtualCaller()) {
++            return method.invoke(who, args);
++        }
++        if (hasVirtualGoogleServices() && NO_CREDENTIAL.equals(errorType)) {
++            deliverError(callback, errorType, UNAVAILABLE_MESSAGE);
++            return null;
++        }
++        Object[] hostArgs = args == null ? null : args.clone();
++        replaceCallingPackage(hostArgs);
++        try {
++            return method.invoke(who, hostArgs);
++        } catch (Throwable error) {
++            Throwable cause = error instanceof java.lang.reflect.InvocationTargetException && error.getCause() != null
++                    ? error.getCause() : error;
++            Slog.w(TAG, method.getName() + " rejected for virtual caller: " + cause);
++            if (deliverError(callback, errorType, UNAVAILABLE_MESSAGE)) {
++                return null;
++            }
++            throw cause;
++        }
++    }
++
++    @ProxyMethods({"executeGetCredential", "executePrepareGetCredential", "getCandidateCredentials"})
++    public static class GetCredential extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            return forwardOrFail(who, method, args, NO_CREDENTIAL);
++        }
++    }
++
++    @ProxyMethod("executeCreateCredential")
++    public static class CreateCredential extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            return forwardOrFail(who, method, args, NO_CREATE_OPTIONS);
++        }
++    }
++
++    @ProxyMethod("clearCredentialState")
++    public static class ClearCredentialState extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (!isVirtualCaller()) {
++                return method.invoke(who, args);
++            }
++            Object callback = findCallback(args);
++            if (callback != null) {
++                try {
++                    callback.getClass().getMethod("onSuccess").invoke(callback);
++                } catch (Throwable error) {
++                    Slog.w(TAG, "Could not complete clearCredentialState", error);
++                }
++            }
++            return null;
++        }
++    }
++
++    @ProxyMethods({"registerCredentialDescription", "unregisterCredentialDescription"})
++    public static class CredentialDescription extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (!isVirtualCaller()) {
++                return method.invoke(who, args);
++            }
++            return null;
++        }
++    }
++
++    @ProxyMethod("isEnabledCredentialProviderService")
++    public static class IsEnabledProvider extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            if (!isVirtualCaller()) {
++                return method.invoke(who, args);
++            }
++            return false;
++        }
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IMediaSessionManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IMediaSessionManagerProxy.java
+index 54af1ad..dc46a1f 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IMediaSessionManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IMediaSessionManagerProxy.java
+@@ -28,6 +28,14 @@ public class IMediaSessionManagerProxy extends BinderInvocationStub {
+         replaceSystemService(Context.MEDIA_SESSION_SERVICE);
+     }
+ 
++    @Override
++    public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) throws Throwable {
++        if (!"asBinder".equals(method.getName())) {
++            top.niunaijun.blackbox.utils.HostIdentityArgs.toHost(args);
++        }
++        return super.invoke(proxy, method, args);
++    }
++
+     @Override
+     public boolean isBadEnv() {
+         return false;
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
+index cc4dc94..f5fc35f 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPackageManagerProxy.java
+@@ -52,44 +52,7 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+      *         platform path.
+      */
+     public static Integer checkVirtualNormalPermission(String permission, String packageName) {
+-        if (permission == null || packageName == null || packageName.length() == 0) {
+-            return null;
+-        }
+-
+-        PackageInfo packageInfo = BlackBoxCore.getBPackageManager().getPackageInfo(
+-                packageName, PackageManager.GET_PERMISSIONS, BActivityThread.getUserId());
+-        if (packageInfo == null) {
+-            return null;
+-        }
+-
+-        boolean declared = false;
+-        if (packageInfo.requestedPermissions != null) {
+-            for (String requested : packageInfo.requestedPermissions) {
+-                if (permission.equals(requested)) {
+-                    declared = true;
+-                    break;
+-                }
+-            }
+-        }
+-        if (!declared) {
+-            return PackageManager.PERMISSION_DENIED;
+-        }
+-
+-        try {
+-            PermissionInfo permissionInfo = BlackBoxCore.getContext()
+-                    .getPackageManager().getPermissionInfo(permission, 0);
+-            int protection = permissionInfo.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE;
+-            if (protection == PermissionInfo.PROTECTION_NORMAL) {
+-                return PackageManager.PERMISSION_GRANTED;
+-            }
+-        } catch (PackageManager.NameNotFoundException error) {
+-            Slog.w(TAG, "Permission is not declared by Android: " + permission, error);
+-            return PackageManager.PERMISSION_DENIED;
+-        } catch (Throwable error) {
+-            Slog.w(TAG, "Could not classify virtual permission " + permission, error);
+-        }
+-
+-        return null;
++        return VirtualPermissionResolver.resolve(permission, packageName);
+     }
+ 
+     public IPackageManagerProxy() {
+@@ -519,6 +482,40 @@ public class IPackageManagerProxy extends BinderInvocationStub {
+         }
+     }
+ 
++    @ProxyMethod("checkUidPermission")
++    public static class CheckUidPermission extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            return VirtualPermissionResolver.checkUid(who, method, args,
++                    VirtualPermissionResolver.parseUidCheck(args));
++        }
++    }
++
++    @ProxyMethod("queryIntentServices")
++    public static class QueryIntentServices extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
++            int flags = args != null && args.length > 2 ? MethodParameterUtils.toInt(args[2]) : 0;
++            List<ResolveInfo> virtual = intent == null ? null
++                    : BlackBoxCore.getBPackageManager().queryIntentServices(intent, flags, BActivityThread.getUserId());
++            return VirtualIntentMerger.merge(method, method.invoke(who, args), virtual);
++        }
++    }
++
++    @ProxyMethod("queryIntentActivities")
++    public static class QueryIntentActivities extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
++            Intent intent = MethodParameterUtils.getFirstParam(args, Intent.class);
++            String type = args != null && args.length > 1 && args[1] instanceof String ? (String) args[1] : null;
++            int flags = args != null && args.length > 2 ? MethodParameterUtils.toInt(args[2]) : 0;
++            List<ResolveInfo> virtual = intent == null ? null
++                    : BlackBoxCore.getBPackageManager().queryIntentActivities(intent, flags, type, BActivityThread.getUserId());
++            return VirtualIntentMerger.merge(method, method.invoke(who, args), virtual);
++        }
++    }
++
+     @ProxyMethod("checkSelfPermission")
+     public static class CheckSelfPermission extends MethodHook {
+         @Override
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
+index 5b6cc71..cf024af 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/IPermissionManagerProxy.java
+@@ -35,8 +35,8 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
+     @Override
+     protected void inject(Object baseInvocation, Object proxyInvocation) {
+         replaceSystemService("permissionmgr");
++        VirtualPermissionResolver.disableFrameworkPermissionCaches();
+         BRActivityThread.getWithException()._set_sPermissionManager(proxyInvocation);
+-        
+     }
+ 
+     @Override
+@@ -63,16 +63,8 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
+     public static class CheckUidPermission extends MethodHook {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+-            if (args != null && args.length >= 2 && args[0] instanceof String
+-                    && args[1] instanceof Integer
+-                    && ((Integer) args[1]).intValue() == BActivityThread.getBUid()) {
+-                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+-                        (String) args[0], BActivityThread.getAppPackageName());
+-                if (result != null) {
+-                    return result;
+-                }
+-            }
+-            return method.invoke(who, args);
++            return VirtualPermissionResolver.checkUid(who, method, args,
++                    VirtualPermissionResolver.parseUidCheck(args));
+         }
+     }
+ 
+@@ -80,16 +72,7 @@ public class IPermissionManagerProxy extends BinderInvocationStub {
+     public static class CheckPermission extends MethodHook {
+         @Override
+         protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+-            if (args != null && args.length >= 2 && args[0] instanceof String
+-                    && args[1] instanceof String
+-                    && ((String) args[1]).equals(BActivityThread.getAppPackageName())) {
+-                Integer result = IPackageManagerProxy.checkVirtualNormalPermission(
+-                        (String) args[0], (String) args[1]);
+-                if (result != null) {
+-                    return result;
+-                }
+-            }
+-            return method.invoke(who, args);
++            return VirtualPermissionResolver.checkPermissionManager(who, method, args);
+         }
+     }
+ 
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualIntentMerger.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualIntentMerger.java
+new file mode 100644
+index 0000000..43cd3a0
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualIntentMerger.java
+@@ -0,0 +1,94 @@
++package top.niunaijun.blackbox.fake.service;
++
++import android.content.pm.ComponentInfo;
++import android.content.pm.ResolveInfo;
++
++import java.lang.reflect.Method;
++import java.util.ArrayList;
++import java.util.HashSet;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++
++import top.niunaijun.blackbox.utils.compat.ParceledListSliceCompat;
++
++public final class VirtualIntentMerger {
++    private VirtualIntentMerger() {
++    }
++
++    public static ComponentInfo componentOf(ResolveInfo info) {
++        if (info == null) {
++            return null;
++        }
++        if (info.activityInfo != null) {
++            return info.activityInfo;
++        }
++        if (info.serviceInfo != null) {
++            return info.serviceInfo;
++        }
++        return info.providerInfo;
++    }
++
++    public static List<ResolveInfo> mergeLists(List<ResolveInfo> system, List<ResolveInfo> virtual) {
++        Map<String, ResolveInfo> merged = new LinkedHashMap<>();
++        Set<String> virtualPackages = new HashSet<>();
++        if (virtual != null) {
++            for (ResolveInfo info : virtual) {
++                ComponentInfo component = componentOf(info);
++                if (component == null) {
++                    continue;
++                }
++                virtualPackages.add(component.packageName);
++                merged.put(component.packageName + "/" + component.name, info);
++            }
++        }
++        if (system != null) {
++            for (ResolveInfo info : system) {
++                ComponentInfo component = componentOf(info);
++                if (component == null || virtualPackages.contains(component.packageName)) {
++                    continue;
++                }
++                String key = component.packageName + "/" + component.name;
++                if (!merged.containsKey(key)) {
++                    merged.put(key, info);
++                }
++            }
++        }
++        return new ArrayList<>(merged.values());
++    }
++
++    @SuppressWarnings("unchecked")
++    public static List<ResolveInfo> unwrap(Object result) {
++        if (result == null) {
++            return null;
++        }
++        if (result instanceof List) {
++            return (List<ResolveInfo>) result;
++        }
++        try {
++            Method getList = result.getClass().getMethod("getList");
++            Object list = getList.invoke(result);
++            if (list instanceof List) {
++                return (List<ResolveInfo>) list;
++            }
++        } catch (Throwable ignored) {
++        }
++        return null;
++    }
++
++    public static Object merge(Method method, Object systemResult, List<ResolveInfo> virtual) {
++        if (virtual == null || virtual.isEmpty()) {
++            return systemResult;
++        }
++        List<ResolveInfo> system = unwrap(systemResult);
++        if (systemResult != null && system == null) {
++            return systemResult;
++        }
++        List<ResolveInfo> merged = mergeLists(system, virtual);
++        if (ParceledListSliceCompat.isReturnParceledListSlice(method)) {
++            return ParceledListSliceCompat.create(merged);
++        }
++        return merged;
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolver.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolver.java
+new file mode 100644
+index 0000000..7ce5bfb
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolver.java
+@@ -0,0 +1,307 @@
++package top.niunaijun.blackbox.fake.service;
++
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.PermissionInfo;
++
++import java.lang.reflect.Method;
++
++import top.niunaijun.blackbox.BlackBoxCore;
++import top.niunaijun.blackbox.app.BActivityThread;
++import top.niunaijun.blackbox.utils.Slog;
++
++public final class VirtualPermissionResolver {
++    public static final String TAG = "VirtualPermission";
++    public static final String FAKE_PACKAGE_SIGNATURE = "android.permission.FAKE_PACKAGE_SIGNATURE";
++    public static final int GRANTED = 0;
++    public static final int DENIED = -1;
++    public static final int PROTECTION_NORMAL = 0;
++    public static final int PROTECTION_MASK_BASE = 0xf;
++
++    private static volatile boolean sCachesDisabled;
++
++    private VirtualPermissionResolver() {
++    }
++
++    public static final class Query {
++        public final String permission;
++        public final String packageName;
++        public final int uidIndex;
++        public final int packageIndex;
++        public final int userIndex;
++
++        Query(String permission, String packageName, int uidIndex, int packageIndex, int userIndex) {
++            this.permission = permission;
++            this.packageName = packageName;
++            this.uidIndex = uidIndex;
++            this.packageIndex = packageIndex;
++            this.userIndex = userIndex;
++        }
++    }
++
++    public static boolean looksLikePermission(String value) {
++        if (value == null) {
++            return false;
++        }
++        if (value.contains(".permission.")) {
++            return true;
++        }
++        int dot = value.lastIndexOf('.');
++        if (dot < 0 || dot == value.length() - 1) {
++            return false;
++        }
++        String tail = value.substring(dot + 1);
++        return Character.isLetter(tail.charAt(0)) && tail.equals(tail.toUpperCase(java.util.Locale.ROOT));
++    }
++
++    public static Query parsePermissionManagerCheck(Object[] args, String currentPackage) {
++        if (args == null || args.length < 2) {
++            return null;
++        }
++        if (args[0] instanceof String && args[1] instanceof String) {
++            String first = (String) args[0];
++            String second = (String) args[1];
++            int userIndex = lastIntIndex(args, 2);
++            if (currentPackage != null && currentPackage.equals(first) && !currentPackage.equals(second)) {
++                return new Query(second, first, -1, 0, userIndex);
++            }
++            if (currentPackage != null && currentPackage.equals(second)) {
++                return new Query(first, second, -1, 1, userIndex);
++            }
++            if (looksLikePermission(second) && !looksLikePermission(first)) {
++                return new Query(second, first, -1, 0, userIndex);
++            }
++            return new Query(first, second, -1, 1, userIndex);
++        }
++        return null;
++    }
++
++    public static Query parseUidCheck(Object[] args) {
++        if (args == null || args.length < 2) {
++            return null;
++        }
++        if (args[0] instanceof Integer && args[1] instanceof String) {
++            return new Query((String) args[1], null, 0, -1, -1);
++        }
++        if (args[0] instanceof String && args[1] instanceof Integer) {
++            return new Query((String) args[0], null, 1, -1, -1);
++        }
++        return null;
++    }
++
++    public static Query parseActivityManagerCheck(Object[] args) {
++        if (args == null || args.length < 3 || !(args[0] instanceof String)) {
++            return null;
++        }
++        if (args[1] instanceof Integer && args[2] instanceof Integer) {
++            return new Query((String) args[0], null, 2, -1, -1);
++        }
++        return null;
++    }
++
++    private static int lastIntIndex(Object[] args, int from) {
++        for (int i = args.length - 1; i >= from; i--) {
++            if (args[i] instanceof Integer) {
++                return i;
++            }
++        }
++        return -1;
++    }
++
++    public static boolean isSignatureSpoofPackage(String packageName) {
++        return "com.google.android.gms".equals(packageName) || "com.android.vending".equals(packageName);
++    }
++
++    public static Integer decide(String permission, String packageName, String[] requested, Integer protectionLevel) {
++        if (permission == null || packageName == null) {
++            return null;
++        }
++        boolean declared = false;
++        if (requested != null) {
++            for (String item : requested) {
++                if (permission.equals(item)) {
++                    declared = true;
++                    break;
++                }
++            }
++        }
++        if (FAKE_PACKAGE_SIGNATURE.equals(permission)) {
++            return declared && isSignatureSpoofPackage(packageName) ? GRANTED : DENIED;
++        }
++        if (!declared) {
++            return DENIED;
++        }
++        if (protectionLevel == null) {
++            return null;
++        }
++        if ((protectionLevel & PROTECTION_MASK_BASE) == PROTECTION_NORMAL) {
++            return GRANTED;
++        }
++        return null;
++    }
++
++    public static boolean isVirtualUid(int uid) {
++        int bUid = BActivityThread.getBUid();
++        return bUid > 0 && uid == bUid;
++    }
++
++    public static boolean isCurrentProcessUid(int uid) {
++        return isVirtualUid(uid) || (BActivityThread.getAppPackageName() != null && uid == BlackBoxCore.getHostUid());
++    }
++
++    public interface Lookup {
++        boolean isVirtualPackage(String packageName);
++
++        String[] requestedPermissions(String packageName);
++
++        Integer protectionLevel(String permission);
++
++        String hostPackage();
++
++        int hostUserId();
++
++        int hostUid();
++
++        boolean isCurrentProcessUid(int uid);
++
++        String currentPackage();
++    }
++
++    public static final Lookup RUNTIME = new Lookup() {
++        @Override
++        public boolean isVirtualPackage(String packageName) {
++            try {
++                return BlackBoxCore.get().isInstalled(packageName, BActivityThread.getUserId());
++            } catch (Throwable error) {
++                return false;
++            }
++        }
++
++        @Override
++        public String[] requestedPermissions(String packageName) {
++            try {
++                PackageInfo info = BlackBoxCore.getBPackageManager().getPackageInfo(
++                        packageName, PackageManager.GET_PERMISSIONS, BActivityThread.getUserId());
++                return info == null ? null : (info.requestedPermissions == null ? new String[0] : info.requestedPermissions);
++            } catch (Throwable error) {
++                Slog.w(TAG, "Virtual package lookup failed for " + packageName, error);
++                return null;
++            }
++        }
++
++        @Override
++        public Integer protectionLevel(String permission) {
++            try {
++                PermissionInfo info = BlackBoxCore.getContext().getPackageManager().getPermissionInfo(permission, 0);
++                return info.protectionLevel;
++            } catch (Throwable error) {
++                return null;
++            }
++        }
++
++        @Override
++        public String hostPackage() {
++            return BlackBoxCore.getHostPkg();
++        }
++
++        @Override
++        public int hostUserId() {
++            return BlackBoxCore.getHostUserId();
++        }
++
++        @Override
++        public int hostUid() {
++            return BlackBoxCore.getHostUid();
++        }
++
++        @Override
++        public boolean isCurrentProcessUid(int uid) {
++            return VirtualPermissionResolver.isCurrentProcessUid(uid);
++        }
++
++        @Override
++        public String currentPackage() {
++            return BActivityThread.getAppPackageName();
++        }
++    };
++
++    public static Integer resolve(String permission, String packageName) {
++        return resolve(permission, packageName, RUNTIME);
++    }
++
++    public static Integer resolve(String permission, String packageName, Lookup lookup) {
++        if (permission == null || packageName == null || packageName.length() == 0) {
++            return null;
++        }
++        String[] requested = lookup.requestedPermissions(packageName);
++        if (requested == null) {
++            return null;
++        }
++        Integer protection = FAKE_PACKAGE_SIGNATURE.equals(permission) ? null : lookup.protectionLevel(permission);
++        return decide(permission, packageName, requested, protection);
++    }
++
++    public static Object checkPermissionManager(Object who, Method method, Object[] args) throws Throwable {
++        return checkPermissionManager(who, method, args, RUNTIME);
++    }
++
++    public static Object checkPermissionManager(Object who, Method method, Object[] args, Lookup lookup) throws Throwable {
++        Query query = parsePermissionManagerCheck(args, lookup.currentPackage());
++        if (query != null && query.packageName != null && lookup.isVirtualPackage(query.packageName)) {
++            Integer result = resolve(query.permission, query.packageName, lookup);
++            if (result != null) {
++                return result;
++            }
++            Object[] hostArgs = args.clone();
++            hostArgs[query.packageIndex] = lookup.hostPackage();
++            if (query.userIndex >= 0) {
++                hostArgs[query.userIndex] = lookup.hostUserId();
++            }
++            return method.invoke(who, hostArgs);
++        }
++        return method.invoke(who, args);
++    }
++
++    public static Object checkUid(Object who, Method method, Object[] args, Query query) throws Throwable {
++        return checkUid(who, method, args, query, RUNTIME);
++    }
++
++    public static Object checkUid(Object who, Method method, Object[] args, Query query, Lookup lookup) throws Throwable {
++        if (query != null && query.uidIndex >= 0 && args[query.uidIndex] instanceof Integer) {
++            int uid = (Integer) args[query.uidIndex];
++            String current = lookup.currentPackage();
++            if (current != null && lookup.isCurrentProcessUid(uid)) {
++                Integer result = resolve(query.permission, current, lookup);
++                if (result != null) {
++                    return result;
++                }
++                Object[] hostArgs = args.clone();
++                hostArgs[query.uidIndex] = lookup.hostUid();
++                return method.invoke(who, hostArgs);
++            }
++        }
++        return method.invoke(who, args);
++    }
++
++    public static void disableFrameworkPermissionCaches() {
++        if (sCachesDisabled) {
++            return;
++        }
++        sCachesDisabled = true;
++        String[][] targets = {
++                {"android.permission.PermissionManager", "disablePermissionCache"},
++                {"android.permission.PermissionManager", "disablePackageNamePermissionCache"},
++                {"android.content.pm.PackageManager", "disablePackageInfoCache"},
++                {"android.content.pm.PackageManager", "disableApplicationInfoCache"},
++        };
++        for (String[] target : targets) {
++            try {
++                Method method = Class.forName(target[0]).getDeclaredMethod(target[1]);
++                method.setAccessible(true);
++                method.invoke(null);
++            } catch (Throwable error) {
++                Slog.d(TAG, "Cache switch unavailable: " + target[0] + "." + target[1]);
++            }
++        }
++    }
++}
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java
+index 593298b..ec1b59e 100644
+--- a/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/fake/service/context/providers/ContentProviderStub.java
+@@ -136,6 +136,9 @@ public class ContentProviderStub extends ClassInvocationStub implements BContent
+         if (returnType == null) {
+             return getSafeDefaultValue(methodName);
+         }
++        if (returnType.isPrimitive()) {
++            return top.niunaijun.blackbox.fake.hook.PrimitiveDefaults.of(returnType);
++        }
+         
+         
+         if (returnType == String.class) {
+diff --git a/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java b/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java
+new file mode 100644
+index 0000000..ddefaac
+--- /dev/null
++++ b/Bcore/src/main/java/top/niunaijun/blackbox/utils/HostIdentityArgs.java
+@@ -0,0 +1,39 @@
++package top.niunaijun.blackbox.utils;
++
++import top.niunaijun.blackbox.BlackBoxCore;
++import top.niunaijun.blackbox.app.BActivityThread;
++
++public final class HostIdentityArgs {
++    private HostIdentityArgs() {
++    }
++
++    public static int replacePackage(Object[] args, String virtualPackage, String hostPackage) {
++        if (args == null || virtualPackage == null || hostPackage == null) {
++            return 0;
++        }
++        int replaced = 0;
++        for (int i = 0; i < args.length; i++) {
++            if (args[i] instanceof String && virtualPackage.equals(args[i])) {
++                args[i] = hostPackage;
++                replaced++;
++            }
++        }
++        return replaced;
++    }
++
++    public static void toHost(Object[] args) {
++        if (args == null) {
++            return;
++        }
++        String current = BActivityThread.getAppPackageName();
++        if (current == null) {
++            return;
++        }
++        replacePackage(args, current, BlackBoxCore.getHostPkg());
++        try {
++            AttributionSourceUtils.fixAttributionSourceInArgs(args, false);
++        } catch (Throwable error) {
++            Slog.w("HostIdentityArgs", "AttributionSource normalization failed", error);
++        }
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoofTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoofTest.java
+new file mode 100644
+index 0000000..22ae0b8
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/core/system/pm/SignatureSpoofTest.java
+@@ -0,0 +1,52 @@
++package top.niunaijun.blackbox.core.system.pm;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertNotNull;
++import static org.junit.Assert.assertNull;
++import static org.junit.Assert.assertTrue;
++
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager;
++
++import java.util.Arrays;
++import java.util.Collections;
++
++import org.junit.Test;
++
++import top.niunaijun.blackbox.fake.service.VirtualPermissionResolver;
++
++public class SignatureSpoofTest {
++    private static final String GOOGLE_CERT = "308204433082032ba003020102020900c2e08746644a308d";
++
++    @Test
++    public void requiresPermissionMetaDataAndMicroGPackage() {
++        assertEquals(GOOGLE_CERT, SignatureSpoof.fakeSignatureHex("com.google.android.gms",
++                Arrays.asList(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE), GOOGLE_CERT));
++        assertEquals(GOOGLE_CERT, SignatureSpoof.fakeSignatureHex("com.android.vending",
++                Arrays.asList(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE), GOOGLE_CERT));
++        assertNull(SignatureSpoof.fakeSignatureHex("com.google.android.gms",
++                Collections.<String>emptyList(), GOOGLE_CERT));
++        assertNull(SignatureSpoof.fakeSignatureHex("com.google.android.gms",
++                Arrays.asList(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE), null));
++        assertNull(SignatureSpoof.fakeSignatureHex("com.suno.android",
++                Arrays.asList(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE), GOOGLE_CERT));
++        assertNull(SignatureSpoof.fakeSignatureHex("com.google.android.gms",
++                Arrays.asList(VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE), "not-hex"));
++    }
++
++    @Test
++    public void replacesSignaturesAndSigningInfo() {
++        PackageInfo info = new PackageInfo();
++        assertTrue(SignatureSpoof.applyHex(info, GOOGLE_CERT,
++                PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES, 36));
++        assertNotNull(info.signatures);
++        assertEquals(1, info.signatures.length);
++        assertNotNull(info.signingInfo);
++    }
++
++    @Test
++    public void rejectsInvalidHex() {
++        assertFalse(SignatureSpoof.applyHex(new PackageInfo(), "zz", PackageManager.GET_SIGNATURES, 36));
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaultsTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaultsTest.java
+new file mode 100644
+index 0000000..a14386a
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/fake/hook/PrimitiveDefaultsTest.java
+@@ -0,0 +1,95 @@
++package top.niunaijun.blackbox.fake.hook;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++
++import java.lang.reflect.Method;
++
++import org.junit.Test;
++
++public class PrimitiveDefaultsTest {
++    public interface ActivityManagerLike {
++        int getCurrentUserId();
++
++        boolean isUserRunning(int userId);
++
++        String getPackage();
++    }
++
++    static final class NullHook extends MethodHook {
++        @Override
++        protected Object hook(Object who, Method method, Object[] args) {
++            return null;
++        }
++
++        @Override
++        protected boolean isEnable() {
++            return true;
++        }
++    }
++
++    static final class Stub extends ClassInvocationStub {
++        @Override
++        protected Object getWho() {
++            return new ActivityManagerLike() {
++                @Override
++                public int getCurrentUserId() {
++                    return 7;
++                }
++
++                @Override
++                public boolean isUserRunning(int userId) {
++                    return true;
++                }
++
++                @Override
++                public String getPackage() {
++                    return "x";
++                }
++            };
++        }
++
++        @Override
++        protected void inject(Object baseInvocation, Object proxyInvocation) {
++        }
++
++        @Override
++        public boolean isBadEnv() {
++            return false;
++        }
++
++        @Override
++        protected void onBindMethod() {
++            addMethodHook("getCurrentUserId", new NullHook());
++            addMethodHook("isUserRunning", new NullHook());
++            addMethodHook("getPackage", new NullHook());
++        }
++
++        ActivityManagerLike proxy() {
++            return (ActivityManagerLike) getProxyInvocation();
++        }
++    }
++
++    @Test
++    public void nullHookResultBecomesPrimitiveDefault() {
++        Stub stub = new Stub();
++        stub.injectHook();
++        assertEquals(0, stub.proxy().getCurrentUserId());
++        assertEquals(false, stub.proxy().isUserRunning(0));
++        assertNull(stub.proxy().getPackage());
++    }
++
++    @Test
++    public void defaultsCoverEveryPrimitive() {
++        assertEquals(0, PrimitiveDefaults.of(int.class));
++        assertEquals(0L, PrimitiveDefaults.of(long.class));
++        assertEquals(Boolean.FALSE, PrimitiveDefaults.of(boolean.class));
++        assertEquals((short) 0, PrimitiveDefaults.of(short.class));
++        assertEquals((byte) 0, PrimitiveDefaults.of(byte.class));
++        assertEquals((char) 0, PrimitiveDefaults.of(char.class));
++        assertEquals(0.0f, PrimitiveDefaults.of(float.class));
++        assertEquals(0.0d, PrimitiveDefaults.of(double.class));
++        assertNull(PrimitiveDefaults.of(void.class));
++        assertNull(PrimitiveDefaults.of(Integer.class));
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolverTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolverTest.java
+new file mode 100644
+index 0000000..00de8d4
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/fake/service/VirtualPermissionResolverTest.java
+@@ -0,0 +1,159 @@
++package top.niunaijun.blackbox.fake.service;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++
++import java.lang.reflect.Method;
++
++import org.junit.Test;
++
++public class VirtualPermissionResolverTest {
++    public interface PermissionService {
++        int checkPermission(String packageName, String permissionName, String persistentDeviceId, int userId);
++
++        int checkUidPermission(int uid, String permissionName, int deviceId);
++    }
++
++    static final class Recorder implements PermissionService {
++        Object[] lastArgs;
++
++        @Override
++        public int checkPermission(String packageName, String permissionName, String persistentDeviceId, int userId) {
++            lastArgs = new Object[]{packageName, permissionName, persistentDeviceId, userId};
++            return -1;
++        }
++
++        @Override
++        public int checkUidPermission(int uid, String permissionName, int deviceId) {
++            lastArgs = new Object[]{uid, permissionName, deviceId};
++            return -1;
++        }
++    }
++
++    static final class FakeLookup implements VirtualPermissionResolver.Lookup {
++        @Override
++        public boolean isVirtualPackage(String packageName) {
++            return "ru.yandex.yandexmaps".equals(packageName) || "com.google.android.gms".equals(packageName);
++        }
++
++        @Override
++        public String[] requestedPermissions(String packageName) {
++            if ("ru.yandex.yandexmaps".equals(packageName)) {
++                return new String[]{
++                        "android.permission.ACCESS_NETWORK_STATE",
++                        "android.permission.INTERNET",
++                        "android.permission.ACCESS_FINE_LOCATION",
++                };
++            }
++            if ("com.google.android.gms".equals(packageName)) {
++                return new String[]{VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE};
++            }
++            return null;
++        }
++
++        @Override
++        public Integer protectionLevel(String permission) {
++            if (permission.endsWith("FINE_LOCATION")) {
++                return 1;
++            }
++            return 0;
++        }
++
++        @Override
++        public String hostPackage() {
++            return "ru.ivanivorontsov.antipain.realme15.v187";
++        }
++
++        @Override
++        public int hostUserId() {
++            return 0;
++        }
++
++        @Override
++        public int hostUid() {
++            return 10406;
++        }
++
++        @Override
++        public boolean isCurrentProcessUid(int uid) {
++            return uid == 10001 || uid == 10406;
++        }
++
++        @Override
++        public String currentPackage() {
++            return "ru.yandex.yandexmaps";
++        }
++    }
++
++    private static Method method(String name) throws Exception {
++        for (Method method : PermissionService.class.getMethods()) {
++            if (method.getName().equals(name)) {
++                return method;
++            }
++        }
++        throw new NoSuchMethodException(name);
++    }
++
++    @Test
++    public void android16FourArgumentCheckPermissionGrantsDeclaredNormalPermission() throws Throwable {
++        Recorder recorder = new Recorder();
++        Object result = VirtualPermissionResolver.checkPermissionManager(recorder, method("checkPermission"),
++                new Object[]{"ru.yandex.yandexmaps", "android.permission.ACCESS_NETWORK_STATE", "default:0", 0},
++                new FakeLookup());
++        assertEquals(0, result);
++        assertNull(recorder.lastArgs);
++    }
++
++    @Test
++    public void undeclaredPermissionIsDenied() throws Throwable {
++        Object result = VirtualPermissionResolver.checkPermissionManager(new Recorder(), method("checkPermission"),
++                new Object[]{"ru.yandex.yandexmaps", "android.permission.READ_SMS", "default:0", 0},
++                new FakeLookup());
++        assertEquals(-1, result);
++    }
++
++    @Test
++    public void dangerousPermissionIsCheckedAgainstHostIdentity() throws Throwable {
++        Recorder recorder = new Recorder();
++        VirtualPermissionResolver.checkPermissionManager(recorder, method("checkPermission"),
++                new Object[]{"ru.yandex.yandexmaps", "android.permission.ACCESS_FINE_LOCATION", "default:0", 0},
++                new FakeLookup());
++        assertEquals("ru.ivanivorontsov.antipain.realme15.v187", recorder.lastArgs[0]);
++        assertEquals("android.permission.ACCESS_FINE_LOCATION", recorder.lastArgs[1]);
++    }
++
++    @Test
++    public void checkUidPermissionWithDeviceIdUsesVirtualManifest() throws Throwable {
++        Object[] args = {10001, "android.permission.ACCESS_NETWORK_STATE", 0};
++        Object result = VirtualPermissionResolver.checkUid(new Recorder(), method("checkUidPermission"), args,
++                VirtualPermissionResolver.parseUidCheck(args), new FakeLookup());
++        assertEquals(0, result);
++    }
++
++    @Test
++    public void legacyArgumentOrderIsRecognised() {
++        VirtualPermissionResolver.Query query = VirtualPermissionResolver.parsePermissionManagerCheck(
++                new Object[]{"android.permission.INTERNET", "ru.yandex.yandexmaps", 0}, "ru.yandex.yandexmaps");
++        assertEquals("android.permission.INTERNET", query.permission);
++        assertEquals("ru.yandex.yandexmaps", query.packageName);
++        assertEquals(2, query.userIndex);
++    }
++
++    @Test
++    public void fakeSignaturePermissionOnlyForMicroGPackages() {
++        String[] requested = {VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE};
++        assertEquals(Integer.valueOf(0), VirtualPermissionResolver.decide(
++                VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE, "com.google.android.gms", requested, null));
++        assertEquals(Integer.valueOf(0), VirtualPermissionResolver.decide(
++                VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE, "com.android.vending", requested, null));
++        assertEquals(Integer.valueOf(-1), VirtualPermissionResolver.decide(
++                VirtualPermissionResolver.FAKE_PACKAGE_SIGNATURE, "com.suno.android", requested, null));
++    }
++
++    @Test
++    public void activityManagerForDeviceArgumentsKeepUidPosition() {
++        VirtualPermissionResolver.Query query = VirtualPermissionResolver.parseActivityManagerCheck(
++                new Object[]{"android.permission.ACCESS_NETWORK_STATE", 123, 10001, 0});
++        assertEquals(2, query.uidIndex);
++    }
++}
+diff --git a/Bcore/src/test/java/top/niunaijun/blackbox/utils/ProviderArgumentsTest.java b/Bcore/src/test/java/top/niunaijun/blackbox/utils/ProviderArgumentsTest.java
+new file mode 100644
+index 0000000..ca90f8a
+--- /dev/null
++++ b/Bcore/src/test/java/top/niunaijun/blackbox/utils/ProviderArgumentsTest.java
+@@ -0,0 +1,27 @@
++package top.niunaijun.blackbox.utils;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++
++import org.junit.Test;
++
++public class ProviderArgumentsTest {
++    @Test
++    public void openTypedAssetFileKeepsMimeFilter() {
++        Object[] args = {null, null, "*/*", null, null};
++        AttributionSourceUtils.fixAttributionSourceInArgs(args, false);
++        assertEquals("*/*", args[2]);
++        AttributionSourceUtils.fixAttributionSourceInArgs(args, true);
++        assertEquals("*/*", args[2]);
++        assertNull(args[0]);
++    }
++
++    @Test
++    public void hostIdentityOnlyReplacesExactVirtualPackage() {
++        Object[] args = {"com.suno.android", "*/*", "com.suno.android.player", 3};
++        assertEquals(1, HostIdentityArgs.replacePackage(args, "com.suno.android", "host.pkg"));
++        assertEquals("host.pkg", args[0]);
++        assertEquals("*/*", args[1]);
++        assertEquals("com.suno.android.player", args[2]);
++    }
++}

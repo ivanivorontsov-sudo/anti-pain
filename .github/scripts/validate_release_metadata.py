@@ -41,7 +41,13 @@ def source_metadata(version: str) -> tuple[str, int, str]:
         raise RuntimeError(
             f"applicationId {application_id} must end with {expected_suffix}"
         )
-    if 'archivesName.set("CloneStudio-$appVersionName")' not in gradle:
+    if not any(
+        candidate in gradle
+        for candidate in (
+            'archivesName.set("CloneStudio-$appVersionName")',
+            'archivesName.set("CloneStudio-v$appVersionName")',
+        )
+    ):
         raise RuntimeError("APK archive base name must be derived from appVersionName")
     if f'<string name="version_label">v{version}</string>' not in strings:
         raise RuntimeError("In-app version_label does not match the release version")
