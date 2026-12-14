@@ -4,6 +4,12 @@
 
 Программа рассчитана на Windows. По Wi‑Fi она запускается и на других системах, очередь USB — только в Windows.
 
+## Установщик
+
+Python ставить не нужно. Скачайте [VoVesList-Setup-1.0.0.exe](https://github.com/ivanivorontsov-sudo/anti-pain/releases/download/fullsheet-1.0.0/VoVesList-Setup-1.0.0.exe) и запустите его. В меню Пуск появится **Во весь лист**. Окно консоли остаётся открытым, пока программа работает: закройте его, чтобы остановить печать.
+
+Исходники и сборка установщика: `packaging/build-installer.sh` (нужны pynsist и NSIS).
+
 ## Что умеет L3260
 
 Epson печатает **без полей** на фотобумаге:

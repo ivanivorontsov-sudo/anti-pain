@@ -26,8 +26,8 @@ v1.8.4 прошла unit-тесты, Android Lint и сборку APK в GitHub 
 Печать фотографии на весь лист Epson L3260 в Windows: по Wi‑Fi и по USB, без белой рамки на форматах, где принтер это умеет.
 
 - Папка: [fullsheet](fullsheet/)
+- Установщик Windows: [VoVesList-Setup-1.0.0.exe](https://github.com/ivanivorontsov-sudo/anti-pain/releases/download/fullsheet-1.0.0/VoVesList-Setup-1.0.0.exe)
 - Как запустить: [fullsheet/README.md](fullsheet/README.md)
-- В Windows: двойной щелчок по `fullsheet/start.bat`
 
 ## Принцип коллекции
 
