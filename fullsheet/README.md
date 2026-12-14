@@ -6,7 +6,9 @@
 
 ## Установщик
 
-Python ставить не нужно. Скачайте [VoVesList-Setup-1.0.0.exe](https://github.com/ivanivorontsov-sudo/anti-pain/releases/download/fullsheet-1.0.0/VoVesList-Setup-1.0.0.exe) и запустите его. В меню Пуск появится **Во весь лист**. Окно консоли остаётся открытым, пока программа работает: закройте его, чтобы остановить печать.
+Python ставить не нужно. Скачайте [VoVesList-Setup-1.0.1.exe](https://github.com/ivanivorontsov-sudo/anti-pain/releases/download/fullsheet-1.0.1/VoVesList-Setup-1.0.1.exe) и запустите его. В меню Пуск появится **Во весь лист**. Окно консоли остаётся открытым, пока программа работает: закройте его, чтобы остановить печать.
+
+Очередь Windows печатает через драйвер Epson, тем же путём, что системный диалог. Адрес Wi‑Fi отправляет ESC/P-R на порт 9100. Если принтер принял задание и молчит, на его экране может быть вопрос о типе бумаги: нажмите OK.
 
 Исходники и сборка установщика: `packaging/build-installer.sh` (нужны pynsist и NSIS).
 

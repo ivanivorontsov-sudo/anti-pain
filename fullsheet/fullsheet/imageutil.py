@@ -90,6 +90,20 @@ def render_raster(image: Image.Image, geom: Geometry, expansion: str) -> Image.I
     return _cover(image, geom.printable_w, geom.printable_h, extra)
 
 
+def page_image(raster: Image.Image, geom: Geometry) -> Image.Image:
+    """Картинка для драйвера Windows: содержимое листа, без второй белой кромки."""
+    if geom.borderless:
+        return raster.crop(
+            (
+                geom.paper_origin_x,
+                geom.paper_origin_y,
+                geom.paper_origin_x + geom.paper.width_px,
+                geom.paper_origin_y + geom.paper.height_px,
+            )
+        )
+    return raster
+
+
 def sheet_preview(raster: Image.Image, geom: Geometry, max_side: int = PREVIEW_SIDE) -> Image.Image:
     """Лист так, как он ляжет на стол: с белыми 3 мм, если поля включены."""
     if geom.borderless:

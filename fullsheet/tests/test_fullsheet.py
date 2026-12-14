@@ -14,9 +14,10 @@ from io import BytesIO
 
 from PIL import Image
 
-from fullsheet import transport
+from fullsheet import transport, winprint
 from fullsheet.escpr import encode_job, encode_row, job_header, rle_rgb
-from fullsheet.imageutil import crop_outside, open_image, orient, render_raster
+from fullsheet.forms import choose_form
+from fullsheet.imageutil import crop_outside, open_image, orient, page_image, render_raster
 from fullsheet.papers import Geometry, Paper, get_paper
 from fullsheet.server import Studio, make_server
 from fullsheet.winprint import list_printers
@@ -150,6 +151,32 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(raster.size, (1512, 2272))
         self.assertEqual(raster.getpixel((36, 42)), (255, 0, 0))
         self.assertEqual(raster.getpixel((0, 0)), (255, 0, 0))
+        sheet = page_image(raster, geom)
+        self.assertEqual(sheet.size, (1440, 2160))
+
+
+class FormTests(unittest.TestCase):
+    names = [
+        "A4",
+        "10 x 15 см (4 x 6 in)",
+        "10 x 15 см (4 x 6 in) (Без полей)",
+        "9 x 13 см (3,5 x 5 in) (Без полей)",
+        "Соотношение сторон 16:9 (Без полей)",
+        "100 x 148 мм (Без полей)",
+        "Letter",
+    ]
+
+    def test_picks_the_borderless_epson_form(self):
+        index = choose_form(self.names, "photo-10x15", True)
+        self.assertEqual(self.names[index], "10 x 15 см (4 x 6 in) (Без полей)")
+
+    def test_picks_the_bordered_form_when_margins_are_requested(self):
+        index = choose_form(self.names, "photo-10x15", False)
+        self.assertEqual(self.names[index], "10 x 15 см (4 x 6 in)")
+
+    def test_a4_does_not_match_the_photo_size(self):
+        self.assertEqual(self.names[choose_form(self.names, "a4", False)], "A4")
+        self.assertIsNone(choose_form(["10 x 15 см (4 x 6 in) (Без полей)"], "a4", True))
 
     def test_exif_orientation_and_alpha(self):
         image = Image.new("RGB", (4, 2), (0, 255, 0))
@@ -285,6 +312,47 @@ class WindowTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertIn("адрес", json.loads(body)["error"])
+        self.assertEqual(self.sent, [])
+
+    def test_windows_queue_uses_the_epson_driver(self):
+        image = Image.new("RGB", (20, 30), (9, 9, 9))
+        raw = BytesIO()
+        image.save(raw, format="PNG")
+        self._open("/api/image", raw.getvalue(), "image/png")
+        seen = {}
+
+        def fake(name, bitmap, paper_id, borderless, copies):
+            seen["name"] = name
+            seen["size"] = bitmap.size
+            seen["paper"] = paper_id
+            seen["borderless"] = borderless
+            seen["copies"] = copies
+            return "драйвер"
+
+        original = winprint.print_via_driver
+        winprint.print_via_driver = fake
+        try:
+            status, body, _headers = self._open(
+                "/api/print",
+                json.dumps(
+                    {
+                        "target": {"kind": "windows", "name": "EPSON L3260 Series"},
+                        "paper": "photo-10x15",
+                        "borderless": True,
+                        "copies": 2,
+                    }
+                ).encode(),
+                "application/json",
+            )
+        finally:
+            winprint.print_via_driver = original
+        self.assertEqual(status, 200, body)
+        self.assertEqual(seen["name"], "EPSON L3260 Series")
+        self.assertEqual(seen["size"], (1440, 2160))
+        self.assertEqual(seen["paper"], "photo-10x15")
+        self.assertTrue(seen["borderless"])
+        self.assertEqual(seen["copies"], 2)
+        self.assertEqual(json.loads(body)["via"], "driver")
         self.assertEqual(self.sent, [])
 
 

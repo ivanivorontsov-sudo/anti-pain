@@ -307,8 +307,13 @@ document.querySelector("#form").addEventListener("submit", async (event) => {
         copies: Number(document.querySelector("#copies").value || 1),
       }),
     }));
-    const megabytes = (data.bytes / (1024 * 1024)).toFixed(1).replace(".", ",");
-    setStatus(`Ушло на ${data.target}: ${megabytes} МБ, копий ${data.copies}.`);
+    const detail = data.note ? ` ${data.note}` : "";
+    if (data.via === "driver") {
+      setStatus(`Отправлено в драйвер «${data.target}».${detail}`);
+    } else {
+      const megabytes = (data.bytes / (1024 * 1024)).toFixed(1).replace(".", ",");
+      setStatus(`Ушло на ${data.target}: ${megabytes} МБ, копий ${data.copies}.${detail}`);
+    }
   } catch (error) {
     setStatus(error.message, true);
   }

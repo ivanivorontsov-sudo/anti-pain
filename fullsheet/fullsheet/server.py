@@ -10,12 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import discover, transport
+from . import discover, transport, winprint
 from .imageutil import (
     crop_outside,
     jpeg_bytes,
     open_image,
     orient,
+    page_image,
     raster_bytes,
     render_raster,
     sheet_preview,
@@ -317,6 +318,27 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("число копий от 1 до 20")
         target = transport.parse_target(body.get("target") or {})
         raster = render_raster(image, settings["geometry"], settings["expansion"])
+        if target.kind == "windows":
+            bitmap = page_image(raster, settings["geometry"])
+            note = winprint.print_via_driver(
+                target.name,
+                bitmap,
+                settings["paper"].id,
+                settings["borderless"],
+                copies,
+            )
+            self._json(
+                {
+                    "ok": True,
+                    "bytes": 0,
+                    "copies": copies,
+                    "target": target.label(),
+                    "via": "driver",
+                    "note": note,
+                    "cropPercent": info["cropPercent"],
+                }
+            )
+            return
         from .escpr import encode_job
 
         payload = encode_job(
@@ -333,7 +355,8 @@ class Handler(BaseHTTPRequestHandler):
                 "bytes": len(payload),
                 "copies": copies,
                 "target": target.label(),
-                "note": info["note"],
+                "via": "escpr",
+                "note": info["note"] + " Если на экране принтера вопрос о бумаге, нажмите OK.",
                 "cropPercent": info["cropPercent"],
             }
         )
