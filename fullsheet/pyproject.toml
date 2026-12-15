@@ -1,0 +1,24 @@
+[project]
+name = "fullsheet"
+version = "1.0.0"
+description = "Печать фото на весь лист Epson L3260 в Windows: Wi-Fi и USB, без полей"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0-or-later" }
+dependencies = [
+  "Pillow>=10",
+  "zeroconf>=0.131",
+]
+
+[project.scripts]
+fullsheet = "fullsheet.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["fullsheet*"]
+
+[tool.setuptools.package-data]
+fullsheet = ["static/*"]
