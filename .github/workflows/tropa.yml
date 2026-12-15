@@ -1,0 +1,122 @@
+name: Tropa release
+
+on:
+  push:
+    tags:
+      - "tropa-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and sign Tropa
+    runs-on: ubuntu-latest
+    env:
+      ANTIPAIN_KEYSTORE_BASE64: ${{ secrets.ANTIPAIN_KEYSTORE_BASE64 }}
+      ANTIPAIN_KEYSTORE_PASSWORD: ${{ secrets.ANTIPAIN_KEYSTORE_PASSWORD }}
+      ANTIPAIN_KEY_ALIAS: ${{ secrets.ANTIPAIN_KEY_ALIAS }}
+      ANTIPAIN_KEY_PASSWORD: ${{ secrets.ANTIPAIN_KEY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK 36
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make wrapper executable
+        run: chmod +x gradlew
+
+      - name: Restore persistent release key
+        if: env.ANTIPAIN_KEYSTORE_BASE64 != ''
+        run: |
+          set -euo pipefail
+          printf '%s' "$ANTIPAIN_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tropa-release.jks"
+          echo "ANTIPAIN_KEYSTORE=$RUNNER_TEMP/tropa-release.jks" >> "$GITHUB_ENV"
+
+      - name: Generate one-time signing key when secrets are not configured
+        if: env.ANTIPAIN_KEYSTORE_BASE64 == ''
+        run: |
+          set -euo pipefail
+          STORE_PASSWORD="$(openssl rand -hex 24)"
+          KEY_PASSWORD="$(openssl rand -hex 24)"
+          KEY_ALIAS="tropa-release"
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/tropa-release.jks" \
+            -storetype JKS -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 \
+            -validity 10000 -dname "CN=Tropa, OU=Android, O=Personal" \
+            -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD"
+          {
+            echo "ANTIPAIN_KEYSTORE=$RUNNER_TEMP/tropa-release.jks"
+            echo "ANTIPAIN_KEYSTORE_PASSWORD=$STORE_PASSWORD"
+            echo "ANTIPAIN_KEY_ALIAS=$KEY_ALIAS"
+            echo "ANTIPAIN_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "::warning::A temporary key signs this build. Configure ANTIPAIN_KEYSTORE_* secrets before the next release to keep update compatibility."
+
+      - name: Run unit tests
+        run: ./gradlew :tropa:testDebugUnitTest --no-daemon
+
+      - name: Run Android lint
+        run: ./gradlew :tropa:lintDebug --no-daemon
+
+      - name: Build signed release APK
+        run: ./gradlew :tropa:assembleRelease --no-daemon
+
+      - name: Checksums
+        run: sha256sum tropa/build/outputs/apk/release/*.apk > tropa/build/outputs/apk/release/SHA256SUMS
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: tropa-release-apk
+          path: |
+            tropa/build/outputs/apk/release/*.apk
+            tropa/build/outputs/apk/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/tropa-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: tropa-release-apk
+          path: dist
+
+      - name: Publish release and attach APK
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Тропа ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          body: |
+            Тропа — проводник, сохранение целых APK и плеер.
+
+            Приложение из нескольких частей сохраняется комплектом `.apks`: все файлы копируются байт в байт, без перепаковки, подпись проверяется. Один только `base.apk` в этом случае не отдаётся — такой файл не устанавливается. Цельный APK копируется как есть.
+
+            Плеер открывает музыку и видео из папки, держит очередь, скорость, таймер сна и жест управления на видео.
+
+            Установка: скачайте `Tropa-1.0.0-release.apk`, откройте его и разрешите установку из этого источника. Сумма SHA-256 лежит в `SHA256SUMS`.
+            Если сборка подписана одноразовым ключом Actions, следующее обновление может потребовать удалить приложение.
