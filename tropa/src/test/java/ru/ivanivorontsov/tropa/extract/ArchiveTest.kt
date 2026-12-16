@@ -132,16 +132,16 @@ class ArchiveTest {
             mapOf("AndroidManifest.xml" to plainManifest(), "lib/arm64-v8a/libx.so" to byteArrayOf(7, 7)),
         )
         val pieces = preparePieces(base, listOf(split), listOf(base, split), emptyList())
-        val written = ArchiveWriter.write(
-            pieces,
-            meta("Сплит", "2.0"),
-            outDir(),
-            signingKey = ApkSigningKey(keyA.privateKey, listOf(keyA.certificate)),
-        )
-        assertTrue(written.file.name.endsWith(".apk"))
-        assertTrue(written.resigned)
-        assertTrue(ApkVerifier.Builder(written.file).build().verify().isVerified)
-        assertFalse(manifestStillRequiresSplits(written.file))
+        val written = ArchiveWriter.write(pieces, meta("Сплит", "2.0"), outDir())
+        assertFalse(written.resigned)
+        assertTrue(written.files.size >= 2)
+        for (saved in written.files) {
+            val source = pieces.first { it.name == saved.name }.file
+            assertTrue(sha256(saved).contentEquals(sha256(source)))
+            val savedCerts = ApkVerifier.Builder(saved).build().verify().signerCertificates
+            val sourceCerts = ApkVerifier.Builder(source).build().verify().signerCertificates
+            assertEquals(sourceCerts, savedCerts)
+        }
     }
 
     @Test

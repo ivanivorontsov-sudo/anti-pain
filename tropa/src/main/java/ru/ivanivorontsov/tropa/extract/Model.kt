@@ -45,6 +45,7 @@ data class Written(
     val baseVerified: Boolean,
     val hashes: List<NamedHash>,
     val resigned: Boolean = false,
+    val files: List<File> = emptyList(),
 )
 
 data class ApkSigningKey(
@@ -161,6 +162,16 @@ fun stem(label: String, versionName: String): String {
 
 fun outputName(label: String, versionName: String, bundle: Boolean): String {
     return stem(label, versionName) + if (bundle) ".apks" else ".apk"
+}
+
+fun uniqueDirectory(parent: File, name: String): File {
+    var directory = File(parent, name)
+    var index = 1
+    while (directory.exists()) {
+        index++
+        directory = File(parent, "$name ($index)")
+    }
+    return directory
 }
 
 fun uniqueFile(dir: File, name: String): File {

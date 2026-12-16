@@ -98,7 +98,7 @@ fun AppsScreen(vm: AppsViewModel, files: FilesViewModel, modifier: Modifier = Mo
                     .padding(16.dp),
             ) {
                 Text(
-                    "Если приложение из нескольких частей, Тропа собирает их в один обычный APK. Его открывает системный установщик. Подпись у такого файла своя: версию из магазина им не обновить, её сначала удаляют.",
+                    "Если приложение из нескольких частей, Тропа сохраняет каждую часть отдельным APK с исходной подписью и ставит их вместе. Обновление не конфликтует с уже установленной версией.",
                     color = colors.secondary,
                     fontSize = 13.sp,
                 )
@@ -193,7 +193,7 @@ fun AppsScreen(vm: AppsViewModel, files: FilesViewModel, modifier: Modifier = Mo
             },
             confirmButton = {
                 TextButton(onClick = {
-                    Installer.install(context, state.file)
+                    Installer.installAll(context, state.files)
                 }) { Text("Установить") }
             },
             dismissButton = { TextButton(onClick = vm::closeExport) { Text("Закрыть") } },
@@ -271,7 +271,7 @@ private fun badge(row: AppRow): String = when {
 }
 
 private fun explain(row: AppRow): String = when {
-    row.split -> "Приложение из нескольких частей. Тропа соберёт их в один APK, который ставится как обычный файл."
+    row.split -> "Приложение из нескольких частей. Тропа сохранит их как есть и поставит вместе, с той же подписью."
     row.obb -> "Кроме APK есть данные OBB. Они попадут в комплект, иначе игра после установки будет без файлов."
     else -> "Цельный APK. Тропа скопирует его байт в байт и проверит, что подпись на месте."
 }

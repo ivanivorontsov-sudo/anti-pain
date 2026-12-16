@@ -21,7 +21,6 @@ object ArchiveWriter {
         destDir: File,
         onProgress: (Stage, Long, Long) -> Unit = { _, _, _ -> },
         check: () -> Unit = {},
-        signingKey: ApkSigningKey? = null,
     ): Written {
         if (!destDir.isDirectory) {
             throw BrokenApkException(Fail.EMPTY, "Папка для сохранения недоступна")
@@ -45,11 +44,7 @@ object ArchiveWriter {
             )
         }
         if (splits.isNotEmpty()) {
-            val key = signingKey ?: throw BrokenApkException(
-                Fail.SIGNATURE,
-                "Нет ключа, которым можно подписать собранный APK.",
-            )
-            return assembleSingleApk(pieces, meta, destDir, key, onProgress, check)
+            return copyOriginalSet(pieces, meta, destDir, onProgress, check)
         }
         onProgress(Stage.PREPARE, 0, 1)
         val written = writeSingle(base, meta, destDir, onProgress, check)
@@ -61,6 +56,77 @@ object ArchiveWriter {
             }
         }
         return if (plan is SavePlan.Single) written else written.copy(bundle = obbs.isNotEmpty(), partCount = 1 + obbs.size)
+    }
+
+    private fun copyOriginalSet(
+        pieces: List<Piece>,
+        meta: BundleMeta,
+        destDir: File,
+        onProgress: (Stage, Long, Long) -> Unit,
+        check: () -> Unit,
+    ): Written {
+        val folder = uniqueDirectory(destDir, stem(meta.label, meta.versionName))
+        folder.mkdirs()
+        try {
+            val total = pieces.sumOf { it.file.length() }
+            var writtenBytes = 0L
+            val saved = mutableListOf<File>()
+            val hashes = mutableListOf<NamedHash>()
+            val certs = mutableListOf<Set<String>>()
+            for (piece in pieces) {
+                check()
+                val dest = File(folder, if (piece.role == Role.OBB) piece.file.name else piece.name.substringAfterLast('/'))
+                val sourceSignature = if (piece.role == Role.OBB) null else Signatures.verify(piece.file)
+                val copied = copyFile(piece.file, dest, check) { done ->
+                    onProgress(Stage.WRITE, writtenBytes + done, total)
+                }
+                writtenBytes += piece.file.length()
+                val onDisk = sha256(dest)
+                if (!copied.contentEquals(onDisk)) {
+                    throw BrokenApkException(
+                        Fail.MISMATCH,
+                        "Копия ${piece.name} не совпала с установленным файлом. Папка удалена.",
+                    )
+                }
+                if (sourceSignature != null) {
+                    if (!sourceSignature.verified) {
+                        throw BrokenApkException(
+                            Fail.SIGNATURE,
+                            "Подпись установленной части ${piece.name} не читается. Файл не сохранён.",
+                        )
+                    }
+                    val copySignature = Signatures.verify(dest)
+                    if (!copySignature.verified || copySignature.certs.toSet() != sourceSignature.certs.toSet()) {
+                        throw BrokenApkException(
+                            Fail.SIGNATURE,
+                            "Подпись копии ${piece.name} разошлась с установленным приложением. Папка удалена.",
+                        )
+                    }
+                    certs += copySignature.certs.toSet()
+                    saved += dest
+                }
+                hashes += NamedHash(dest.name, hex(onDisk))
+            }
+            if (certs.distinct().size > 1) {
+                throw BrokenApkException(
+                    Fail.CERTS_DIFFER,
+                    "Части подписаны разными сертификатами. Это не одно приложение, папка удалена.",
+                )
+            }
+            val baseFile = saved.firstOrNull { it.name == "base.apk" } ?: saved.first()
+            return Written(
+                file = baseFile,
+                bundle = true,
+                partCount = saved.size,
+                baseVerified = true,
+                hashes = hashes,
+                resigned = false,
+                files = saved,
+            )
+        } catch (error: Throwable) {
+            folder.deleteRecursively()
+            throw error
+        }
     }
 
     private fun writeSingle(
@@ -105,8 +171,9 @@ object ArchiveWriter {
                 bundle = false,
                 partCount = 1,
                 baseVerified = sourceSignature.verified,
-                hashes = listOf(NamedHash(dest.name, hex(onDisk))),
-            )
+            hashes = listOf(NamedHash(dest.name, hex(onDisk))),
+            files = listOf(dest),
+        )
         } catch (error: Throwable) {
             part.delete()
             if (error is BrokenApkException) dest.delete()

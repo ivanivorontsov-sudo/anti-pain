@@ -25,11 +25,36 @@ import java.util.zip.ZipFile
 object Installer {
     fun install(context: Context, file: File, force: Boolean = false) {
         if (!ensurePermission(context)) return
+        val group = originalSplitSet(file)
+        if (group.size > 1) {
+            sessionInstall(context, group)
+            return
+        }
         when (file.extension.lowercase()) {
             "apks", "xapk" -> installBundle(context, file, force)
             "apk" -> viewInstall(context, file)
             else -> UiBus.messages.tryEmit("Это не установочный файл")
         }
+    }
+
+    fun installAll(context: Context, files: List<File>) {
+        if (!ensurePermission(context)) return
+        val apks = files.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
+        when {
+            apks.size > 1 -> sessionInstall(context, apks)
+            apks.size == 1 -> viewInstall(context, apks.first())
+            else -> UiBus.messages.tryEmit("Нет APK для установки")
+        }
+    }
+
+    private fun originalSplitSet(file: File): List<File> {
+        val parent = file.parentFile ?: return listOf(file)
+        val apks = parent.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) && it.length() > 0 }
+            ?.sortedBy { it.name }
+            .orEmpty()
+        if (apks.none { it.name == "base.apk" } || apks.none { it.name.startsWith("split_") }) return listOf(file)
+        return apks
     }
 
     fun viewInstall(context: Context, file: File) {

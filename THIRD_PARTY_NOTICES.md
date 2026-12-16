@@ -45,11 +45,6 @@ Apache License 2.0. Интерфейс, корутины жизненного ц
 Apache License 2.0. Превью изображений и обложек.
 Проект: https://github.com/coil-kt/coil
 
-### REAndroid ARSCLib
-
-Apache License 2.0. Сборка split-APK в один установочный файл: dex, ресурсы, нативные библиотеки и очистка манифеста от признаков частей.
-Проект: https://github.com/REAndroid/ARSCLib
-
 ### Android apksig
 
 Apache License 2.0. Проверка подписи APK после копирования: перепакованный архив этой проверкой не проходит.

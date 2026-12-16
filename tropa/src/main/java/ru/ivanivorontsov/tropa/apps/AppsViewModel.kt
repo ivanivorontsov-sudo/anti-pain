@@ -48,6 +48,7 @@ sealed interface ExportState {
         val path: String,
         val hash: String,
         val file: File,
+        val files: List<File>,
         val deleteOnClose: Boolean,
     ) : ExportState
     data class Failed(val message: String) : ExportState
@@ -95,7 +96,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeExport() {
         val done = export.value as? ExportState.Done
-        if (done?.deleteOnClose == true) done.file.delete()
+        if (done?.deleteOnClose == true) done.file.parentFile?.deleteRecursively()
         export.value = ExportState.Idle
     }
 
@@ -112,15 +113,17 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val path = if (tree == null) {
-                    written.file.absolutePath
+                    if (written.files.size > 1) written.file.parentFile?.absolutePath ?: written.file.absolutePath
+                    else written.file.absolutePath
                 } else {
-                    withContext(Dispatchers.IO) { copyToTree(tree, written.file) }
+                    withContext(Dispatchers.IO) { copySaved(tree, written) }
                 }
                 export.value = ExportState.Done(
                     summary = summary(written),
                     path = path,
                     hash = written.hashes.firstOrNull()?.sha256.orEmpty(),
                     file = written.file,
+                    files = written.files.ifEmpty { listOf(written.file) },
                     deleteOnClose = tree != null,
                 )
             } catch (error: CancellationException) {
@@ -148,8 +151,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val pieces = preparePieces(base, declared, children, obbs)
         val meta = BundleMeta(row.packageName, row.label, row.versionName, row.versionCode)
-        val key = ru.ivanivorontsov.tropa.install.LocalSigningKey.get(getApplication())
-        return ArchiveWriter.write(pieces, meta, directory, onProgress, signingKey = key)
+        return ArchiveWriter.write(pieces, meta, directory, onProgress)
     }
 
     private var lastPublish = 0L
@@ -160,7 +162,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         lastPublish = now
         val fraction = if (total <= 0L) 0f else (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         val title = when (stage) {
-            Stage.PREPARE -> "Собираю APK"
+            Stage.PREPARE -> "Читаю части"
             Stage.HASH -> "Считаю контрольную сумму"
             Stage.WRITE -> "Записываю"
             Stage.CHECK -> "Проверяю подпись"
@@ -169,6 +171,32 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     @Suppress("DEPRECATION")
+    private fun copySaved(tree: Uri, written: Written): String {
+        if (written.files.size <= 1) return copyToTree(tree, written.file)
+        val context = getApplication<Application>()
+        val root = DocumentFile.fromTreeUri(context, tree)
+            ?: throw BrokenApkException(ru.ivanivorontsov.tropa.extract.Fail.EMPTY, "Папка недоступна")
+        val folder = root.createDirectory(written.file.parentFile?.name ?: written.file.name)
+            ?: throw BrokenApkException(ru.ivanivorontsov.tropa.extract.Fail.EMPTY, "Не удалось создать папку")
+        for (file in written.files) {
+            folder.findFile(file.name)?.delete()
+            val doc = folder.createFile("application/octet-stream", file.name)
+                ?: throw BrokenApkException(ru.ivanivorontsov.tropa.extract.Fail.EMPTY, "Не удалось записать ${file.name}")
+            context.contentResolver.openOutputStream(doc.uri)?.use { output ->
+                file.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw BrokenApkException(ru.ivanivorontsov.tropa.extract.Fail.EMPTY, "Папка не приняла ${file.name}")
+            val length = context.contentResolver.openAssetFileDescriptor(doc.uri, "r")?.use { it.length } ?: -1L
+            if (length >= 0 && length != file.length()) {
+                doc.delete()
+                throw BrokenApkException(
+                    ru.ivanivorontsov.tropa.extract.Fail.MISMATCH,
+                    "Папка оборвала запись ${file.name}. Файл удалён.",
+                )
+            }
+        }
+        return folder.name ?: written.file.parentFile?.name ?: written.file.name
+    }
+
     private fun copyToTree(tree: Uri, file: File): String {
         val context = getApplication<Application>()
         val root = DocumentFile.fromTreeUri(context, tree)
@@ -196,8 +224,8 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             "Копия совпала байт в байт, но проверка подписи исходного файла не прошла."
         }
-        return if (written.resigned) {
-            "Собран один APK из ${written.partCount} частей. Его открывает обычный установщик. Подпись новая, поэтому копию поверх версии из магазина ставят только после удаления того приложения."
+        return if (written.files.size > 1) {
+            "Сохранены ${written.files.size} APK с исходной подписью. Установка из Тропы ставит их вместе, поэтому конфликта с уже установленным приложением нет."
         } else if (!written.bundle) {
             "Сохранён цельный APK. $signature"
         } else {
