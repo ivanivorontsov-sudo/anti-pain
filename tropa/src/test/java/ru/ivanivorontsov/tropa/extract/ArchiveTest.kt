@@ -145,6 +145,55 @@ class ArchiveTest {
     }
 
     @Test
+    fun catalogSeparatesPackagesVersionsAndCertificates() {
+        val oneBase = signedApk("one-base.apk", keyA, mapOf("AndroidManifest.xml" to resource("manifest-app-one.bin"), "classes.dex" to byteArrayOf(1)))
+        val oneSplit = signedApk("split_config.arm64_v8a.apk", keyA, mapOf("AndroidManifest.xml" to resource("manifest-app-one-split.bin"), "resources.arsc" to byteArrayOf(2)))
+        val oneNext = signedApk("one-next.apk", keyA, mapOf("AndroidManifest.xml" to resource("manifest-app-one-v2.bin"), "classes.dex" to byteArrayOf(3)))
+        val two = signedApk("two-base.apk", keyB, mapOf("AndroidManifest.xml" to resource("manifest-app-two.bin"), "classes.dex" to byteArrayOf(4)))
+        val samePackageOtherCert = signedApk("foreign-one.apk", keyB, mapOf("AndroidManifest.xml" to resource("manifest-app-one.bin"), "classes.dex" to byteArrayOf(5)))
+        val found = catalog(listOf(oneBase, oneSplit, oneNext, two, samePackageOtherCert).map { readApkPart(it) })
+        assertTrue(found.loose.isEmpty())
+        assertEquals(4, found.apps.size)
+        val one = found.apps.single { it.packageName == "app.one" && it.versionCode == 10L && it.parts.size == 2 }
+        assertEquals("One", one.label)
+        assertEquals("1.0", one.versionName)
+        assertEquals("base__abi,base__density", one.requiredSplitTypes)
+        assertEquals(null, one.parts.single { it.file.name == "one-base.apk" }.splitName)
+        assertEquals("config.arm64_v8a", one.parts.single { it.file.name.startsWith("split_") }.splitName)
+        assertTrue(found.apps.any { it.packageName == "app.two" && it.versionCode == 3L })
+        assertTrue(found.apps.any { it.packageName == "app.one" && it.versionCode == 11L })
+        assertEquals(setOf(one.certs), setOf(readApkPart(oneBase).certs))
+        assertTrue(found.apps.any { it.packageName == "app.one" && it.versionCode == 10L && it.certs != one.certs && it.parts.size == 1 })
+    }
+
+    @Test
+    fun folderAndArchiveDoNotMixDifferentApps() {
+        val one = signedApk("one-base.apk", keyA, mapOf("AndroidManifest.xml" to resource("manifest-app-one.bin"), "classes.dex" to byteArrayOf(1)))
+        val split = signedApk("split_config.arm64_v8a.apk", keyA, mapOf("AndroidManifest.xml" to resource("manifest-app-one-split.bin"), "resources.arsc" to byteArrayOf(2)))
+        val two = signedApk("two-base.apk", keyB, mapOf("AndroidManifest.xml" to resource("manifest-app-two.bin"), "classes.dex" to byteArrayOf(4)))
+        val dir = File(folder.root, "dump").apply { mkdirs() }
+        val inner = File(dir, "inner").apply { mkdirs() }
+        one.copyTo(File(dir, one.name))
+        split.copyTo(File(dir, split.name))
+        two.copyTo(File(inner, two.name))
+        val fromFolder = catalog(collectParts(listOf(dir), File(folder.root, "scratch-folder")).files.map { readApkPart(it) })
+        assertEquals(setOf("app.one", "app.two"), fromFolder.apps.map { it.packageName }.toSet())
+        assertEquals(2, fromFolder.apps.single { it.packageName == "app.one" }.parts.size)
+
+        val zip = File(folder.root, "mixed.apks")
+        ZipOutputStream(FileOutputStream(zip)).use { output ->
+            for (apk in listOf(one, two)) {
+                output.putNextEntry(ZipEntry(apk.name))
+                apk.inputStream().use { it.copyTo(output) }
+                output.closeEntry()
+            }
+        }
+        val fromArchive = catalog(collectParts(listOf(zip), File(folder.root, "scratch-zip")).files.map { readApkPart(it) })
+        assertEquals(setOf("app.one", "app.two"), fromArchive.apps.map { it.packageName }.toSet())
+        assertEquals(listOf("a.apk", "a-2.apk"), sessionEntryNames(listOf(File("a.apk"), File("a.apk"))))
+    }
+
+    @Test
     fun splitPieceWithoutDexIsNotReportedAsWhole() {
         val piece = signedApk(
             "split_config.xxhdpi.apk",

@@ -8,15 +8,22 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import ru.ivanivorontsov.tropa.extract.BrokenApkException
+import ru.ivanivorontsov.tropa.extract.catalog
 import ru.ivanivorontsov.tropa.extract.extractApks
 import ru.ivanivorontsov.tropa.extract.inspectBundle
-import ru.ivanivorontsov.tropa.extract.isSafeEntry
+import ru.ivanivorontsov.tropa.extract.isSplitArchive
 import ru.ivanivorontsov.tropa.extract.packageNameIn
+import ru.ivanivorontsov.tropa.extract.readApkPart
 import ru.ivanivorontsov.tropa.extract.safeEntryName
+import ru.ivanivorontsov.tropa.extract.sessionEntryNames
+import ru.ivanivorontsov.tropa.extract.isSafeEntry
+import ru.ivanivorontsov.tropa.extract.sameFile
 import ru.ivanivorontsov.tropa.ui.UiBus
 import java.io.File
 import java.io.FileOutputStream
@@ -25,36 +32,45 @@ import java.util.zip.ZipFile
 object Installer {
     fun install(context: Context, file: File, force: Boolean = false) {
         if (!ensurePermission(context)) return
-        val group = originalSplitSet(file)
-        if (group.size > 1) {
-            sessionInstall(context, group)
-            return
-        }
-        when (file.extension.lowercase()) {
-            "apks", "xapk" -> installBundle(context, file, force)
-            "apk" -> viewInstall(context, file)
-            else -> UiBus.messages.tryEmit("Это не установочный файл")
+        worker {
+            if (file.extension.equals("apk", ignoreCase = true)) {
+                val group = siblingApp(file)
+                if (group.size > 1) sessionInstall(context, group) else onMain { viewInstall(context, file) }
+            } else if (isSplitArchive(file)) {
+                installBundle(context, file, force)
+            } else {
+                UiBus.messages.tryEmit("Это не установочный файл")
+            }
         }
     }
 
-    fun installAll(context: Context, files: List<File>) {
-        if (!ensurePermission(context)) return
+    fun installAll(context: Context, files: List<File>, afterCopy: () -> Unit = {}): Boolean {
+        if (!ensurePermission(context)) return false
         val apks = files.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) }
-        when {
-            apks.size > 1 -> sessionInstall(context, apks)
-            apks.size == 1 -> viewInstall(context, apks.first())
-            else -> UiBus.messages.tryEmit("Нет APK для установки")
+        worker {
+            try {
+                when {
+                    apks.size > 1 -> sessionInstall(context, apks)
+                    apks.size == 1 -> sessionInstall(context, apks)
+                    else -> UiBus.messages.tryEmit("Нет APK для установки")
+                }
+            } finally {
+                afterCopy()
+            }
         }
+        return true
     }
 
-    private fun originalSplitSet(file: File): List<File> {
+    private fun siblingApp(file: File): List<File> {
         val parent = file.parentFile ?: return listOf(file)
         val apks = parent.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".apk", ignoreCase = true) && it.length() > 0 }
-            ?.sortedBy { it.name }
+            ?.filter { it.isFile && it.extension.equals("apk", ignoreCase = true) && it.length() > 0 }
             .orEmpty()
-        if (apks.none { it.name == "base.apk" } || apks.none { it.name.startsWith("split_") }) return listOf(file)
-        return apks
+        if (apks.size <= 1) return listOf(file)
+        val group = catalog(apks.map { readApkPart(it) }).apps.firstOrNull { app ->
+            app.parts.any { sameFile(it.file, file) }
+        } ?: return listOf(file)
+        return group.parts.map { it.file }
     }
 
     fun viewInstall(context: Context, file: File) {
@@ -81,11 +97,22 @@ object Installer {
         try {
             val obbNote = restoreObbs(context, file)
             val apks = extractApks(file, cache)
-            if (apks.isEmpty()) {
-                UiBus.messages.tryEmit("В комплекте нет APK")
-                return
+            val found = catalog(apks.map { readApkPart(it) })
+            when {
+                found.apps.size > 1 -> {
+                    UiBus.messages.tryEmit("В архиве ${found.apps.size} приложений. Откройте сборщик и выберите одно")
+                    return
+                }
+                found.apps.isEmpty() -> {
+                    UiBus.messages.tryEmit(if (force) "Подпись частей не читается" else "В комплекте нет целого приложения")
+                    return
+                }
             }
-            sessionInstall(context, apks)
+            val parts = found.apps.single().parts.map { it.file }
+            sessionInstall(context, parts)
+            if (found.loose.isNotEmpty()) {
+                UiBus.messages.tryEmit("Чужие или нераспознанные части в установку не попали")
+            }
             if (obbNote != null) UiBus.messages.tryEmit(obbNote)
         } catch (error: BrokenApkException) {
             UiBus.messages.tryEmit(error.message ?: "Комплект повреждён")
@@ -103,8 +130,8 @@ object Installer {
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
             try {
-                for (apk in apks) {
-                    session.openWrite(apk.name, 0, apk.length()).use { output ->
+                for ((apk, name) in apks.zip(sessionEntryNames(apks))) {
+                    session.openWrite(name, 0, apk.length()).use { output ->
                         apk.inputStream().use { input -> input.copyTo(output) }
                         session.fsync(output)
                     }
@@ -173,6 +200,20 @@ object Installer {
         return false
     }
 
+    private fun worker(block: () -> Unit) {
+        Thread {
+            try {
+                block()
+            } catch (error: Exception) {
+                UiBus.messages.tryEmit(error.message ?: "Не удалось установить")
+            }
+        }.start()
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else Handler(Looper.getMainLooper()).post(block)
+    }
+
     const val ACTION = "ru.ivanivorontsov.tropa.INSTALL_RESULT"
     const val EXTRA_ID = "id"
 }
@@ -205,7 +246,7 @@ class InstallResultReceiver : BroadcastReceiver() {
         val raw = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
         return when {
             raw.contains("MISSING_SPLIT", ignoreCase = true) ->
-                "Не хватает частей приложения"
+                "Не хватает частей. Откройте сборщик и отметьте все части этого приложения"
             raw.contains("VERSION_DOWNGRADE", ignoreCase = true) ->
                 "На телефоне уже более новая версия"
             raw.contains("UPDATE_INCOMPATIBLE", ignoreCase = true) ->

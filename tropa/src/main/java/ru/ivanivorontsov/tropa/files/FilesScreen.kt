@@ -76,6 +76,7 @@ import ru.ivanivorontsov.tropa.extract.BundleHealth
 import ru.ivanivorontsov.tropa.extract.Verdict
 import ru.ivanivorontsov.tropa.extract.inspectApk
 import ru.ivanivorontsov.tropa.extract.inspectBundle
+import ru.ivanivorontsov.tropa.extract.isSplitArchive
 import ru.ivanivorontsov.tropa.install.Installer
 import ru.ivanivorontsov.tropa.ui.Kind
 import ru.ivanivorontsov.tropa.ui.LocalTropaColors
@@ -110,6 +111,8 @@ fun FilesScreen(vm: FilesViewModel, onPlaying: () -> Unit) {
     var pendingDelete by remember { mutableStateOf<List<File>?>(null) }
     var viewer by remember { mutableStateOf<File?>(null) }
     var apk by remember { mutableStateOf<File?>(null) }
+    var assembler by remember { mutableStateOf<List<File>?>(null) }
+    var assemblerTitle by remember { mutableStateOf("") }
     val legacy = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         vm.refreshAccess()
     }
@@ -173,6 +176,12 @@ fun FilesScreen(vm: FilesViewModel, onPlaying: () -> Unit) {
                     DropdownMenuItem(text = { Text("По размеру") }, onClick = { vm.setSort(Sort.SIZE); menu = false })
                     DropdownMenuItem(text = { Text("По типу") }, onClick = { vm.setSort(Sort.TYPE); menu = false })
                     if (browse is Browse.Folder) {
+                        val current = (browse as Browse.Folder).current
+                        DropdownMenuItem(text = { Text("Сборщик") }, onClick = {
+                            assemblerTitle = current.name.ifBlank { "Папка" }
+                            assembler = listOf(current)
+                            menu = false
+                        })
                         DropdownMenuItem(text = { Text("Новая папка") }, onClick = { newFolder = true; menu = false })
                         DropdownMenuItem(text = { Text("Выбрать всё") }, onClick = { vm.selectAll(listing.entries); menu = false })
                     }
@@ -216,7 +225,10 @@ fun FilesScreen(vm: FilesViewModel, onPlaying: () -> Unit) {
                     val selected = entry.file.absolutePath in selection
                     FileRow(entry, selected, onClick = {
                         if (selection.isNotEmpty()) vm.toggleSelected(entry.file)
-                        else if (entry.kind == Kind.OTHER) openWith(context, entry.file)
+                        else if (entry.file.extension.equals("zip", ignoreCase = true)) {
+                            assemblerTitle = entry.file.name
+                            assembler = listOf(entry.file)
+                        } else if (entry.kind == Kind.OTHER) openWith(context, entry.file)
                         else openEntry(entry.file, vm, onPlaying, { viewer = it }, { apk = it })
                     }, onLongClick = { vm.toggleSelected(entry.file) })
                 }
@@ -232,6 +244,16 @@ fun FilesScreen(vm: FilesViewModel, onPlaying: () -> Unit) {
                     onQueue = { vm.enqueue(vm.selectedFiles()) },
                     onRename = { rename = vm.selectedFiles().singleOrNull() },
                     onShare = { shareFiles(context, vm.selectedFiles()) },
+                    onAssemble = vm.selectedFiles().filter { canAssemble(it) }.let { chosen ->
+                        if (chosen.isEmpty()) {
+                            null
+                        } else {
+                            {
+                                assemblerTitle = "Выбранное"
+                                assembler = chosen
+                            }
+                        }
+                    },
                 )
             } else if (transfer != null) {
                 TextButton(onClick = vm::paste, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -267,7 +289,16 @@ fun FilesScreen(vm: FilesViewModel, onPlaying: () -> Unit) {
         if (kindOf(file) == Kind.IMAGE) ImageViewer(file) { viewer = null }
         else TextViewer(file) { viewer = null }
     }
-    apk?.let { file -> ApkSheet(file, { apk = null }) }
+    apk?.let { file ->
+        ApkSheet(file, onDismiss = { apk = null }, onAssemble = { chosen, name ->
+            apk = null
+            assemblerTitle = name
+            assembler = chosen
+        })
+    }
+    assembler?.let { sources ->
+        AssemblerScreen(sources, assemblerTitle) { assembler = null }
+    }
 }
 
 private fun openEntry(
@@ -398,8 +429,10 @@ private fun SelectionBar(
     onQueue: () -> Unit,
     onRename: () -> Unit,
     onShare: () -> Unit,
+    onAssemble: (() -> Unit)?,
 ) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        if (onAssemble != null) TextButton(onClick = onAssemble) { Text("Собрать") }
         TextButton(onClick = onCopy) { Text("Копировать") }
         TextButton(onClick = onMove) { Text("Перенести") }
         TextButton(onClick = onQueue) { Text("В очередь") }
@@ -410,7 +443,7 @@ private fun SelectionBar(
 }
 
 @Composable
-private fun ApkSheet(file: File, onDismiss: () -> Unit) {
+private fun ApkSheet(file: File, onDismiss: () -> Unit, onAssemble: (List<File>, String) -> Unit) {
     val colors = LocalTropaColors.current
     val context = LocalContext.current
     var apkHealth by remember(file) { mutableStateOf<ApkHealth?>(null) }
@@ -436,6 +469,11 @@ private fun ApkSheet(file: File, onDismiss: () -> Unit) {
             } else if (health != null || bundle != null) {
                 TextButton(onClick = { Installer.install(context, file, force = true); onDismiss() }) { Text("Всё равно попробовать") }
             }
+            TextButton(onClick = {
+                val folder = file.parentFile
+                if (isSplitArchive(file) || folder == null) onAssemble(listOf(file), file.name)
+                else onAssemble(listOf(folder), folder.name.ifBlank { "Папка" })
+            }) { Text("Сборщик") }
             TextButton(onClick = { shareFiles(context, listOf(file)) }) { Text("Поделиться") }
             TextButton(onClick = onDismiss) { Text("Закрыть") }
         }
@@ -507,6 +545,12 @@ private fun crumbFiles(folder: Browse.Folder): List<File> {
         file = file.parentFile
     }
     return list.asReversed()
+}
+
+private fun canAssemble(file: File): Boolean {
+    if (file.isDirectory) return true
+    val ext = file.extension.lowercase()
+    return ext == "apk" || ext == "apks" || ext == "xapk" || ext == "zip"
 }
 
 private fun acceptable(name: String): Boolean {

@@ -12,5 +12,6 @@ app/build/
 tropa/build/
 *.keystore
 *.jks
+!tropa/keystore/tropa-release.jks
 /antipainclone-keystore.p12
 signing.properties

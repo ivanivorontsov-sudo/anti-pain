@@ -13,11 +13,6 @@ jobs:
   build:
     name: Test and sign Tropa
     runs-on: ubuntu-latest
-    env:
-      ANTIPAIN_KEYSTORE_BASE64: ${{ secrets.ANTIPAIN_KEYSTORE_BASE64 }}
-      ANTIPAIN_KEYSTORE_PASSWORD: ${{ secrets.ANTIPAIN_KEYSTORE_PASSWORD }}
-      ANTIPAIN_KEY_ALIAS: ${{ secrets.ANTIPAIN_KEY_ALIAS }}
-      ANTIPAIN_KEY_PASSWORD: ${{ secrets.ANTIPAIN_KEY_PASSWORD }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -38,33 +33,6 @@ jobs:
 
       - name: Make wrapper executable
         run: chmod +x gradlew
-
-      - name: Restore persistent release key
-        if: env.ANTIPAIN_KEYSTORE_BASE64 != ''
-        run: |
-          set -euo pipefail
-          printf '%s' "$ANTIPAIN_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/tropa-release.jks"
-          echo "ANTIPAIN_KEYSTORE=$RUNNER_TEMP/tropa-release.jks" >> "$GITHUB_ENV"
-
-      - name: Generate one-time signing key when secrets are not configured
-        if: env.ANTIPAIN_KEYSTORE_BASE64 == ''
-        run: |
-          set -euo pipefail
-          STORE_PASSWORD="$(openssl rand -hex 24)"
-          KEY_PASSWORD="$(openssl rand -hex 24)"
-          KEY_ALIAS="tropa-release"
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/tropa-release.jks" \
-            -storetype JKS -alias "$KEY_ALIAS" -keyalg RSA -keysize 3072 \
-            -validity 10000 -dname "CN=Tropa, OU=Android, O=Personal" \
-            -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD"
-          {
-            echo "ANTIPAIN_KEYSTORE=$RUNNER_TEMP/tropa-release.jks"
-            echo "ANTIPAIN_KEYSTORE_PASSWORD=$STORE_PASSWORD"
-            echo "ANTIPAIN_KEY_ALIAS=$KEY_ALIAS"
-            echo "ANTIPAIN_KEY_PASSWORD=$KEY_PASSWORD"
-          } >> "$GITHUB_ENV"
-          echo "::warning::A temporary key signs this build. Configure ANTIPAIN_KEYSTORE_* secrets before the next release to keep update compatibility."
 
       - name: Run unit tests
         run: ./gradlew :tropa:testDebugUnitTest --no-daemon
@@ -112,12 +80,12 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: false
           body: |
-            Тропа — проводник, сохранение целых APK и плеер.
+            Тропа — проводник, сохранение APK и плеер.
 
-            Приложение из нескольких частей сохраняется комплектом `.apks`: все файлы копируются байт в байт, без перепаковки, подпись проверяется. Один только `base.apk` в этом случае не отдаётся — такой файл не устанавливается. Цельный APK копируется как есть.
+            Сборщик читает папку или архив со split-APK и раскладывает части по пакету, версии и подписи. Чужие сплиты не смешиваются. Галочки выбирают, какие части ставить. Подпись самих частей не меняется.
 
-            Плеер открывает музыку и видео из папки, держит очередь, скорость, таймер сна и жест управления на видео.
+            Цельное приложение копируется одним APK. Приложение из частей сохраняется отдельными APK с исходной подписью. Установка из Тропы ставит выбранные части вместе.
 
-            Установка: скачайте APK из вложений, откройте его и разрешите установку из этого источника. Сумма SHA-256 лежит в `SHA256SUMS`.
-            Приложения из нескольких частей сохраняются отдельными APK с исходной подписью. Тропа ставит их вместе, поэтому обновление не конфликтует с уже установленной версией.
-            Если сборка подписана одноразовым ключом Actions, следующее обновление может потребовать удалить приложение.
+            Файл Тропы подписан её релизным ключом. Сборки 1.1.1 и старше подписаны другим ключом: их нужно удалить один раз. Следующие версии ставятся поверх этой.
+
+            Установка: скачайте APK из вложений и разрешите установку из этого источника. Сумма SHA-256 лежит в `SHA256SUMS`.

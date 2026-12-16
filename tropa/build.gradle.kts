@@ -6,17 +6,18 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionCode = 3
-val appVersionName = "1.1.1"
+val appVersionCode = 4
+val appVersionName = "1.1.2"
 
 base {
     archivesName.set("Tropa-$appVersionName")
 }
 
-val releaseSigningFile = rootProject.file("signing.properties")
-val releaseSigningFromFile = releaseSigningFile.isFile
-val releaseSigningFromEnv = !System.getenv("ANTIPAIN_KEYSTORE").isNullOrBlank()
-val hasReleaseSigning = releaseSigningFromFile || releaseSigningFromEnv
+// Tropa's own release key. It lives in the repo so every GitHub build signs
+// with the same certificate and an update can replace the previous Тропа.
+// A one-time CI key must not override it.
+val bundledSigningFile = file("keystore/release-signing.properties")
+val hasReleaseSigning = bundledSigningFile.isFile
 
 android {
     namespace = "ru.ivanivorontsov.tropa"
@@ -33,20 +34,13 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                if (releaseSigningFromFile) {
-                    val props = Properties().apply {
-                        releaseSigningFile.inputStream().use { load(it) }
-                    }
-                    storeFile = rootProject.file(props.getProperty("storeFile"))
-                    storePassword = props.getProperty("storePassword")
-                    keyAlias = props.getProperty("keyAlias")
-                    keyPassword = props.getProperty("keyPassword")
-                } else {
-                    storeFile = file(System.getenv("ANTIPAIN_KEYSTORE"))
-                    storePassword = System.getenv("ANTIPAIN_KEYSTORE_PASSWORD")
-                    keyAlias = System.getenv("ANTIPAIN_KEY_ALIAS")
-                    keyPassword = System.getenv("ANTIPAIN_KEY_PASSWORD")
+                val props = Properties().apply {
+                    bundledSigningFile.inputStream().use { load(it) }
                 }
+                storeFile = rootProject.file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
             }
         }
     }
