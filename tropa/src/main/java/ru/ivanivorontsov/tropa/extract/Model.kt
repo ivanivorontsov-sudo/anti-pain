@@ -44,6 +44,12 @@ data class Written(
     val partCount: Int,
     val baseVerified: Boolean,
     val hashes: List<NamedHash>,
+    val resigned: Boolean = false,
+)
+
+data class ApkSigningKey(
+    val privateKey: java.security.PrivateKey,
+    val certificates: List<java.security.cert.X509Certificate>,
 )
 
 fun sameFile(a: File, b: File): Boolean {

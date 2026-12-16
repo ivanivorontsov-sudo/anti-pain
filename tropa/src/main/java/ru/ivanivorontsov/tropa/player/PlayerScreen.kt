@@ -3,8 +3,6 @@ package ru.ivanivorontsov.tropa.player
 import android.app.Activity
 import android.graphics.BitmapFactory
 import android.media.AudioManager
-import android.os.Handler
-import android.os.Looper
 import android.view.LayoutInflater
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -45,7 +43,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,18 +70,14 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.ivanivorontsov.tropa.R
-import ru.ivanivorontsov.tropa.ui.Kind
 import ru.ivanivorontsov.tropa.ui.LocalTropaColors
 import ru.ivanivorontsov.tropa.ui.formatTime
-import ru.ivanivorontsov.tropa.ui.kindOf
-import java.io.File
 import kotlin.math.abs
 
 @Composable
 fun MiniPlayer(onOpen: () -> Unit) {
-    val player = PlayerRuntime.player.collectAsState().value ?: return
-    val revision = rememberPlaybackRevision(player)
-    if (player.mediaItemCount == 0 || revision < 0) return
+    val face by PlayerRuntime.face.collectAsState()
+    if (!face.active) return
     val colors = LocalTropaColors.current
     Row(
         modifier = Modifier
@@ -105,11 +98,11 @@ fun MiniPlayer(onOpen: () -> Unit) {
             Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = colors.text)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(titleOf(player), color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(artistOf(player), color = colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(face.title, color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(face.artist, color = colors.secondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        androidx.compose.material3.IconButton(onClick = { PlayerRuntime.toggle(player) }) {
-            if (player.isPlaying) {
+        androidx.compose.material3.IconButton(onClick = { PlayerRuntime.toggle() }) {
+            if (face.showPause) {
                 Icon(
                     painter = androidx.compose.ui.res.painterResource(R.drawable.ic_pause),
                     contentDescription = "Пауза",
@@ -128,6 +121,7 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
     val context = LocalContext.current
     val colors = LocalTropaColors.current
     val player = PlayerRuntime.player.collectAsState().value
+    val face by PlayerRuntime.face.collectAsState()
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -138,13 +132,12 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
         }
         if (player == null) context.startService(android.content.Intent(context, PlaybackService::class.java))
     }
-    if (player == null || player.mediaItemCount == 0) {
+    if (!face.active || player == null) {
         EmptyPlayer()
         return
     }
-    val revision = rememberPlaybackRevision(player)
-    val video = isVideo(player)
-    val playing = player.isPlaying
+    val video = face.video
+    val playing = face.showPause
     var showControls by remember(player) { mutableStateOf(true) }
     var fullscreen by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(false) }
@@ -174,7 +167,6 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
             showControls = false
         }
     }
-    if (revision < 0) return
     if (video) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             VideoStage(player, zoom) { showControls = !showControls }
@@ -186,15 +178,15 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
                         .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Text(titleOf(player), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Transport(player, light = true)
+                    Text(face.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Transport(face, light = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Chip("Во весь экран", fullscreen) { fullscreen = !fullscreen }
                         Chip(if (zoom) "Заполнить" else "Вместить", zoom) { zoom = !zoom }
                     }
                 }
             }
-            if (player.playbackState == Player.STATE_BUFFERING) {
+            if (face.buffering) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 2.dp)
             }
         }
@@ -205,14 +197,14 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
         ) {
-            Artwork(player)
+            Artwork(player, face.trackIndex)
             Spacer(Modifier.height(20.dp))
-            Text(titleOf(player), style = MaterialTheme.typography.headlineLarge, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(artistOf(player), color = colors.secondary, modifier = Modifier.padding(top = 4.dp))
+            Text(face.title, style = MaterialTheme.typography.headlineLarge, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(face.artist, color = colors.secondary, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(8.dp))
-            Transport(player, light = false)
-            OptionRow(player)
-            Queue(player)
+            Transport(face, light = false)
+            OptionRow(face)
+            Queue(face)
         }
     }
 }
@@ -234,10 +226,10 @@ private fun EmptyPlayer() {
 }
 
 @Composable
-private fun Artwork(player: Player) {
+private fun Artwork(player: Player, track: Int) {
     val colors = LocalTropaColors.current
     val bytes = player.mediaMetadata.artworkData
-    val image = remember(bytes) {
+    val image = remember(bytes, track) {
         bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
     }
     Box(
@@ -257,7 +249,7 @@ private fun Artwork(player: Player) {
             )
         } else {
             Text(
-                titleOf(player).take(1).uppercase(),
+                player.mediaMetadata.title?.toString()?.firstOrNull()?.uppercase() ?: "Т",
                 color = colors.secondary,
                 fontSize = 72.sp,
             )
@@ -266,20 +258,20 @@ private fun Artwork(player: Player) {
 }
 
 @Composable
-private fun Transport(player: Player, light: Boolean) {
+private fun Transport(face: PlayerFace, light: Boolean) {
     val colors = LocalTropaColors.current
     val ink = if (light) Color.White else colors.text
     val muted = if (light) Color(0xFFBDBDBD) else colors.secondary
-    var scrub by remember(player) { mutableStateOf<Float?>(null) }
-    val duration = player.duration.coerceAtLeast(0L)
-    val position = player.currentPosition.coerceAtLeast(0L)
+    var scrub by remember(face.trackIndex) { mutableStateOf<Float?>(null) }
+    val duration = face.durationMs.coerceAtLeast(0L)
+    val position = face.positionMs.coerceAtLeast(0L)
     val range = duration.coerceAtLeast(1L).toFloat()
     val shown = (scrub ?: position.toFloat()).coerceIn(0f, range)
     Slider(
         value = if (duration == 0L) 0f else shown,
         onValueChange = { scrub = it },
         onValueChangeFinished = {
-            scrub?.let { player.seekTo(it.toLong()) }
+            scrub?.let { PlayerRuntime.player.value?.seekTo(it.toLong()) }
             scrub = null
         },
         enabled = duration > 0L,
@@ -299,7 +291,7 @@ private fun Transport(player: Player, light: Boolean) {
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.material3.IconButton(onClick = { player.seekToPreviousMediaItem() }) {
+        androidx.compose.material3.IconButton(onClick = { PlayerRuntime.player.value?.seekToPreviousMediaItem() }) {
             Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_prev), contentDescription = "Предыдущее", tint = ink)
         }
         Box(
@@ -308,55 +300,49 @@ private fun Transport(player: Player, light: Boolean) {
                 .size(72.dp)
                 .clip(CircleShape)
                 .background(if (light) Color.White else colors.accent)
-                .clickable { PlayerRuntime.toggle(player) },
+                .clickable { PlayerRuntime.toggle() },
             contentAlignment = Alignment.Center,
         ) {
-            if (player.isPlaying) {
+            if (face.showPause) {
                 Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_pause), contentDescription = "Пауза", tint = colors.onAccent, modifier = Modifier.size(32.dp))
             } else {
                 Icon(Icons.Filled.PlayArrow, contentDescription = "Слушать", tint = colors.onAccent, modifier = Modifier.size(36.dp))
             }
         }
-        androidx.compose.material3.IconButton(onClick = { player.seekToNextMediaItem() }) {
+        androidx.compose.material3.IconButton(onClick = { PlayerRuntime.player.value?.seekToNextMediaItem() }) {
             Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_next), contentDescription = "Следующее", tint = ink)
         }
     }
 }
 
 @Composable
-private fun OptionRow(player: Player) {
-    val sleepUntil by PlayerRuntime.sleepUntil.collectAsState()
-    val preset by PlayerRuntime.presetId.collectAsState()
-    val eqOk by PlayerRuntime.eqSupported.collectAsState()
+private fun OptionRow(face: PlayerFace) {
     val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScrollChips {
             speeds.forEach { speed ->
                 val label = if (speed == 1f) "1×" else "${speed}×".replace(".0×", "×")
-                Chip(label, abs(player.playbackParameters.speed - speed) < 0.01f) { PlayerRuntime.setSpeed(speed) }
+                Chip(label, abs(face.speed - speed) < 0.01f) { PlayerRuntime.setSpeed(speed) }
             }
         }
         ScrollChips {
-            Chip("Повтор выкл", player.repeatMode == Player.REPEAT_MODE_OFF) { player.repeatMode = Player.REPEAT_MODE_OFF }
-            Chip("Вся очередь", player.repeatMode == Player.REPEAT_MODE_ALL) { player.repeatMode = Player.REPEAT_MODE_ALL }
-            Chip("Один трек", player.repeatMode == Player.REPEAT_MODE_ONE) { player.repeatMode = Player.REPEAT_MODE_ONE }
-            Chip(if (player.shuffleModeEnabled) "Перемешано" else "По порядку", player.shuffleModeEnabled) {
+            Chip("Повтор выкл", face.repeatMode == Player.REPEAT_MODE_OFF) { PlayerRuntime.setRepeat(Player.REPEAT_MODE_OFF) }
+            Chip("Вся очередь", face.repeatMode == Player.REPEAT_MODE_ALL) { PlayerRuntime.setRepeat(Player.REPEAT_MODE_ALL) }
+            Chip("Один трек", face.repeatMode == Player.REPEAT_MODE_ONE) { PlayerRuntime.setRepeat(Player.REPEAT_MODE_ONE) }
+            Chip(if (face.shuffle) "Перемешано" else "По порядку", face.shuffle) {
                 PlayerRuntime.toggleShuffle()
             }
         }
-        val left = ((sleepUntil - System.currentTimeMillis()) / 60000L).coerceAtLeast(0L)
         ScrollChips {
-            Chip(if (sleepUntil > System.currentTimeMillis()) "Сон ${left + 1} мин" else "Без сна", sleepUntil == 0L) {
-                PlayerRuntime.armSleep(0)
-            }
+            Chip("Без сна", face.sleepMinutes == 0) { PlayerRuntime.armSleep(0) }
             listOf(15, 30, 45, 60).forEach { minutes ->
-                Chip("$minutes мин", false) { PlayerRuntime.armSleep(minutes) }
+                Chip("$minutes мин", face.sleepMinutes == minutes) { PlayerRuntime.armSleep(minutes) }
             }
         }
-        if (eqOk) {
+        if (face.equalizer) {
             ScrollChips {
                 PlayerRuntime.presets.forEach { item ->
-                    Chip(item.title, preset == item.id) { PlayerRuntime.applyPreset(item) }
+                    Chip(item.title, face.presetId == item.id) { PlayerRuntime.applyPreset(item) }
                 }
             }
         }
@@ -364,30 +350,38 @@ private fun OptionRow(player: Player) {
 }
 
 @Composable
-private fun Queue(player: Player) {
+private fun Queue(face: PlayerFace) {
     val colors = LocalTropaColors.current
-    if (player.mediaItemCount <= 1) return
+    if (face.queue.size <= 1) return
     Text("Очередь", color = colors.secondary, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
-    for (index in 0 until player.mediaItemCount) {
-        val item = player.getMediaItemAt(index)
-        val current = index == player.currentMediaItemIndex
+    face.queue.forEachIndexed { index, title ->
+        val current = index == face.trackIndex
         Row(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (current) colors.elevated else Color.Transparent)
-                .clickable { player.seekTo(index, 0L); player.play() }
+                .clickable {
+                    PlayerRuntime.player.value?.let { player ->
+                        player.seekTo(index, 0L)
+                        player.play()
+                        PlayerRuntime.publish()
+                    }
+                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                item.mediaMetadata.title?.toString() ?: File(item.mediaId).name,
+                title,
                 color = if (current) colors.text else colors.secondary,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            androidx.compose.material3.TextButton(onClick = { player.removeMediaItem(index) }) {
+            androidx.compose.material3.TextButton(onClick = {
+                PlayerRuntime.player.value?.removeMediaItem(index)
+                PlayerRuntime.publish()
+            }) {
                 Text("Убрать", color = colors.muted)
             }
         }
@@ -409,6 +403,7 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Text(
         label,
         color = if (selected) colors.onAccent else colors.secondary,
+        fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) colors.accent else colors.elevated)
@@ -531,52 +526,6 @@ private fun VideoStage(player: Player, zoom: Boolean, onToggleControls: () -> Un
             }
         }
     }
-}
-
-@Composable
-private fun rememberPlaybackRevision(player: Player): Int {
-    var tick by remember(player) { mutableIntStateOf(0) }
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) {
-                tick++
-            }
-        }
-        player.addListener(listener)
-        val handler = Handler(Looper.getMainLooper())
-        val runnable = object : Runnable {
-            override fun run() {
-                tick++
-                handler.postDelayed(this, 400)
-            }
-        }
-        handler.post(runnable)
-        onDispose {
-            player.removeListener(listener)
-            handler.removeCallbacksAndMessages(null)
-        }
-    }
-    return tick
-}
-
-private fun titleOf(player: Player): String {
-    val meta = player.mediaMetadata.title?.toString()
-    if (!meta.isNullOrBlank()) return meta
-    val id = player.currentMediaItem?.mediaId ?: return "Тропа"
-    return File(id).nameWithoutExtension.ifBlank { File(id).name }
-}
-
-private fun artistOf(player: Player): String {
-    val artist = player.mediaMetadata.artist?.toString()
-    if (!artist.isNullOrBlank()) return artist
-    val id = player.currentMediaItem?.mediaId ?: return ""
-    return File(id).parentFile?.name.orEmpty()
-}
-
-private fun isVideo(player: Player): Boolean {
-    if (player.videoSize.width > 0) return true
-    val id = player.currentMediaItem?.mediaId ?: return false
-    return kindOf(File(id)) == Kind.VIDEO
 }
 
 private class TapMemory {

@@ -148,7 +148,8 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         }
         val pieces = preparePieces(base, declared, children, obbs)
         val meta = BundleMeta(row.packageName, row.label, row.versionName, row.versionCode)
-        return ArchiveWriter.write(pieces, meta, directory, onProgress)
+        val key = ru.ivanivorontsov.tropa.install.LocalSigningKey.get(getApplication())
+        return ArchiveWriter.write(pieces, meta, directory, onProgress, signingKey = key)
     }
 
     private var lastPublish = 0L
@@ -159,7 +160,7 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         lastPublish = now
         val fraction = if (total <= 0L) 0f else (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
         val title = when (stage) {
-            Stage.PREPARE -> "Собираю части"
+            Stage.PREPARE -> "Собираю APK"
             Stage.HASH -> "Считаю контрольную сумму"
             Stage.WRITE -> "Записываю"
             Stage.CHECK -> "Проверяю подпись"
@@ -195,10 +196,12 @@ class AppsViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             "Копия совпала байт в байт, но проверка подписи исходного файла не прошла."
         }
-        return if (!written.bundle) {
+        return if (written.resigned) {
+            "Собран один APK из ${written.partCount} частей. Его открывает обычный установщик. Подпись новая, поэтому копию поверх версии из магазина ставят только после удаления того приложения."
+        } else if (!written.bundle) {
             "Сохранён цельный APK. $signature"
         } else {
-            "Сохранён комплект из ${written.partCount} файлов. $signature По отдельности эти части не ставятся."
+            "Сохранён APK и данные рядом с ним. $signature"
         }
     }
 

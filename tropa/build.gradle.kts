@@ -6,8 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionCode = 1
-val appVersionName = "1.0.0"
+val appVersionCode = 2
+val appVersionName = "1.1.0"
 
 base {
     archivesName.set("Tropa-$appVersionName")
@@ -124,6 +124,8 @@ dependencies {
     implementation("io.coil-kt:coil-video:2.7.0")
 
     implementation("com.android.tools.build:apksig:8.13.2")
+    implementation("io.github.reandroid:ARSCLib:1.4.0")
+    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")

@@ -21,6 +21,7 @@ object ArchiveWriter {
         destDir: File,
         onProgress: (Stage, Long, Long) -> Unit = { _, _, _ -> },
         check: () -> Unit = {},
+        signingKey: ApkSigningKey? = null,
     ): Written {
         if (!destDir.isDirectory) {
             throw BrokenApkException(Fail.EMPTY, "Папка для сохранения недоступна")
@@ -36,17 +37,30 @@ object ArchiveWriter {
                 )
             }
         }
-        if (manifestNeedsSplits(base.file) && pieces.none { it.role == Role.SPLIT }) {
+        val splits = pieces.filter { it.role == Role.SPLIT }
+        if (manifestNeedsSplits(base.file) && splits.isEmpty()) {
             throw BrokenApkException(
                 Fail.INCOMPLETE,
                 "У приложения есть отдельные части, а прочитан только base.apk. Такой файл не устанавливается, поэтому он не сохранён.",
             )
         }
-        onProgress(Stage.PREPARE, 0, 1)
-        return when (plan) {
-            is SavePlan.Single -> writeSingle(plan.piece, meta, destDir, onProgress, check)
-            is SavePlan.Bundle -> writeBundle(plan.pieces, meta, destDir, onProgress, check)
+        if (splits.isNotEmpty()) {
+            val key = signingKey ?: throw BrokenApkException(
+                Fail.SIGNATURE,
+                "Нет ключа, которым можно подписать собранный APK.",
+            )
+            return assembleSingleApk(pieces, meta, destDir, key, onProgress, check)
         }
+        onProgress(Stage.PREPARE, 0, 1)
+        val written = writeSingle(base, meta, destDir, onProgress, check)
+        val obbs = pieces.filter { it.role == Role.OBB }
+        if (obbs.isNotEmpty()) {
+            for (obb in obbs) {
+                check()
+                copyFile(obb.file, uniqueFile(destDir, obb.file.name), check) {}
+            }
+        }
+        return if (plan is SavePlan.Single) written else written.copy(bundle = obbs.isNotEmpty(), partCount = 1 + obbs.size)
     }
 
     private fun writeSingle(

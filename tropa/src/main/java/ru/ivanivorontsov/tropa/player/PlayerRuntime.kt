@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -22,15 +24,41 @@ import java.io.File
 
 data class EqPreset(val id: String, val title: String, val bands: List<Float>)
 
+data class PlayerFace(
+    val active: Boolean = false,
+    val showPause: Boolean = false,
+    val buffering: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val speed: Float = 1f,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val shuffle: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val video: Boolean = false,
+    val sleepMinutes: Int = 0,
+    val presetId: String = "flat",
+    val equalizer: Boolean = true,
+    val trackIndex: Int = 0,
+    val queue: List<String> = emptyList(),
+)
+
 private data class PlayRequest(val files: List<File>, val index: Int)
 
 @OptIn(UnstableApi::class)
 object PlayerRuntime {
     private val _player = MutableStateFlow<ExoPlayer?>(null)
     val player: StateFlow<ExoPlayer?> = _player
+    private val _face = MutableStateFlow(PlayerFace())
+    val face: StateFlow<PlayerFace> = _face
     val sleepUntil = MutableStateFlow(0L)
     val presetId = MutableStateFlow("flat")
     val eqSupported = MutableStateFlow(true)
+    private var sleepMinutes = 0
+    private val ticker: Runnable = Runnable {
+        publish()
+        if (_player.value?.isPlaying == true) mainHandler().postDelayed(ticker, 250)
+    }
 
     private var pending: PlayRequest? = null
     private var scope: CoroutineScope? = null
@@ -51,6 +79,12 @@ object PlayerRuntime {
         appContext = context.applicationContext
         this.scope = scope
         _player.value = player
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                mainHandler().post { publish() }
+            }
+        })
+        publish()
         val request = pending ?: return false
         pending = null
         apply(player, request)
@@ -62,6 +96,9 @@ object PlayerRuntime {
         releaseEq()
         _player.value = null
         scope = null
+        sleepMinutes = 0
+        if (::main.isInitialized) main.removeCallbacks(ticker)
+        _face.value = PlayerFace()
     }
 
     fun play(context: Context, files: List<File>, index: Int) {
@@ -97,6 +134,7 @@ object PlayerRuntime {
     fun setSpeed(speed: Float) {
         _player.value?.setPlaybackSpeed(speed)
         prefs()?.edit()?.putFloat("speed", speed)?.apply()
+        publish()
     }
 
     fun cycleRepeat() {
@@ -111,21 +149,32 @@ object PlayerRuntime {
     fun toggleShuffle() {
         val current = _player.value ?: return
         current.shuffleModeEnabled = !current.shuffleModeEnabled
+        publish()
+    }
+
+    fun setRepeat(mode: Int) {
+        _player.value?.repeatMode = mode
+        publish()
     }
 
     fun armSleep(minutes: Int) {
         sleepJob?.cancel()
+        sleepMinutes = minutes.coerceAtLeast(0)
         if (minutes <= 0) {
             sleepUntil.value = 0L
+            publish()
             return
         }
         val deadline = System.currentTimeMillis() + minutes * 60_000L
         sleepUntil.value = deadline
+        publish()
         val current = _player.value ?: return
         sleepJob = scope?.launch {
             delay(minutes * 60_000L)
             current.pause()
+            sleepMinutes = 0
             sleepUntil.value = 0L
+            publish()
         }
     }
 
@@ -134,6 +183,7 @@ object PlayerRuntime {
         if (current == null || preset.id == "flat") {
             equalizer?.enabled = false
             presetId.value = preset.id
+            publish()
             return
         }
         val session = current.audioSessionId
@@ -160,17 +210,20 @@ object PlayerRuntime {
         } catch (_: Exception) {
             eqSupported.value = false
         }
+        publish()
     }
 
-    fun toggle(current: Player) {
+    fun toggle() {
+        val current = _player.value ?: return
         if (current.playbackState == Player.STATE_ENDED) {
             current.seekTo(0)
             current.play()
-        } else if (current.isPlaying) {
+        } else if (current.playWhenReady && current.playbackState != Player.STATE_IDLE) {
             current.pause()
         } else {
             current.play()
         }
+        publish()
     }
 
     fun persistNow() {
@@ -199,6 +252,58 @@ object PlayerRuntime {
         player.prepare()
         player.play()
         appContext?.let { persist(it, player) }
+        publish()
+    }
+
+    fun publish() {
+        val next = _player.value?.let { readFace(it) } ?: PlayerFace(presetId = presetId.value, sleepMinutes = sleepMinutes)
+        if (next != _face.value) _face.value = next
+        val handler = mainHandler()
+        handler.removeCallbacks(ticker)
+        if (_player.value?.isPlaying == true) handler.postDelayed(ticker, 250)
+    }
+
+    private fun readFace(player: Player): PlayerFace {
+        val duration = player.duration.coerceAtLeast(0L)
+        val position = player.currentPosition.coerceIn(0L, if (duration > 0L) duration else Long.MAX_VALUE)
+        val id = player.currentMediaItem?.mediaId
+        val file = id?.let { File(it) }
+        val metaTitle = player.mediaMetadata.title?.toString().orEmpty()
+        val title = metaTitle.ifBlank { file?.nameWithoutExtension?.ifBlank { file.name } ?: "" }
+        val artist = player.mediaMetadata.artist?.toString().orEmpty().ifBlank { file?.parentFile?.name.orEmpty() }
+        val queue = buildList {
+            for (index in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(index)
+                val itemTitle = item.mediaMetadata.title?.toString().orEmpty()
+                add(itemTitle.ifBlank { File(item.mediaId).name })
+            }
+        }
+        val video = player.videoSize.width > 0 || (file != null && ru.ivanivorontsov.tropa.ui.kindOf(file) == ru.ivanivorontsov.tropa.ui.Kind.VIDEO)
+        return PlayerFace(
+            active = player.mediaItemCount > 0,
+            showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+            buffering = player.playbackState == Player.STATE_BUFFERING,
+            positionMs = position,
+            durationMs = duration,
+            speed = player.playbackParameters.speed,
+            repeatMode = player.repeatMode,
+            shuffle = player.shuffleModeEnabled,
+            title = title,
+            artist = artist,
+            video = video,
+            sleepMinutes = sleepMinutes,
+            presetId = presetId.value,
+            equalizer = eqSupported.value,
+            trackIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+            queue = queue,
+        )
+    }
+
+    private lateinit var main: Handler
+
+    private fun mainHandler(): Handler {
+        if (!::main.isInitialized) main = Handler(Looper.getMainLooper())
+        return main
     }
 
     private fun persist(context: Context, player: Player) {
