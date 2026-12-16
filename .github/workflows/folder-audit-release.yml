@@ -1,0 +1,63 @@
+name: Folder Audit release
+
+on:
+  push:
+    branches:
+      - product/folder-audit-release
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout exact commit
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" source
+          cd source
+          git checkout --detach "$GITHUB_SHA"
+
+      - name: Run tests and syntax checks
+        working-directory: source
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m unittest discover -s tools/folder-audit/tests -v
+          python3 -m py_compile tools/folder-audit/folder_audit.py
+
+      - name: Build portable archive and checksums
+        working-directory: source
+        run: |
+          set -euo pipefail
+          VERSION=1.0.0
+          mkdir -p dist/folder-audit
+          cp tools/folder-audit/folder_audit.py dist/folder-audit/
+          cp tools/folder-audit/README.md dist/folder-audit/
+          cp LICENSE dist/folder-audit/
+          cat > dist/folder-audit/VERSION <<'EOF'
+          1.0.0
+          EOF
+          (cd dist && zip -qr "folder-audit-v${VERSION}.zip" folder-audit)
+          (cd dist && sha256sum "folder-audit-v${VERSION}.zip" > SHA256SUMS)
+          unzip -t "dist/folder-audit-v${VERSION}.zip"
+          cat dist/SHA256SUMS
+
+      - name: Publish verified release
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=folder-audit-v1.0.0
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; refusing to overwrite."
+            exit 1
+          fi
+          gh release create "$TAG" dist/folder-audit-v1.0.0.zip dist/SHA256SUMS \
+            --target "$GITHUB_SHA" \
+            --title "Folder Audit v1.0.0" \
+            --notes "First release. Offline SHA-256 directory snapshots and verification; standard-library-only Python CLI. Tests and archive integrity checks run against this exact commit."
