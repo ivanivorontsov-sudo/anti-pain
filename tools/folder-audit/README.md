@@ -1,4 +1,4 @@
-# Folder Audit
+# Folder Audit v1.0.0
 
 Offline command-line utility for creating and checking SHA-256 snapshots of directory trees. It detects added, changed, and missing regular files without deleting or modifying scanned content.
 
