@@ -6,8 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionCode = 6
-val appVersionName = "1.1.4"
+val appVersionCode = 7
+val appVersionName = "1.1.5"
 
 base {
     archivesName.set("Tropa-$appVersionName")
@@ -73,7 +73,10 @@ android {
     }
 
     testOptions {
+        // Robolectric runs the real Compose UI of the folder picker on the JVM.
+        unitTests.isIncludeAndroidResources = true
         unitTests.all { test ->
+            test.maxHeapSize = "1024m"
             test.testLogging {
                 exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             }
@@ -120,5 +123,9 @@ dependencies {
     implementation("com.android.tools.build:apksig:8.13.2")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
 }

@@ -97,6 +97,15 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun folderListNeverRereadsNullableStateInsideLazyItems() {
+        // 1.1.4 crash: items(view!!.dirs) inside LazyColumn -> NullPointerException on folder tap.
+        val ui = read("src/main/java/ru/ivanivorontsov/tropa/player/PlayerLibraryUi.kt")
+        assertFalse(Regex("items\\([^)]*!!").containsMatchIn(ui))
+        assertFalse(ui.contains("view!!.dirs"))
+        assertTrue(ui.contains("val shown = view"))
+    }
+
+    @Test
     fun videoDecoderFollowsVisibility() {
         assertTrue(activity.contains("override fun onStop()"))
         assertTrue(activity.contains("override fun onStart()"))

@@ -4,7 +4,7 @@ import android.os.Environment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -69,7 +69,7 @@ internal fun LibraryControls(light: Boolean) {
     if (picking) FolderPickerDialog { picking = false }
 }
 
-private data class FolderView(val dirs: List<File>, val media: List<File>, val readable: Boolean)
+private data class FolderView(val dirs: List<File>, val media: List<File>, val readable: Boolean, val exists: Boolean = true)
 
 /** Simple storage browser: open folders, go up, play the media of the shown folder. */
 @Composable
@@ -87,7 +87,7 @@ internal fun FolderPickerDialog(onDismiss: () -> Unit) {
                 null
             }
             if (children == null) {
-                FolderView(emptyList(), emptyList(), readable = false)
+                FolderView(emptyList(), emptyList(), readable = false, exists = current.isDirectory)
             } else {
                 FolderView(
                     dirs = children.filter { it.isDirectory && !it.name.startsWith(".") }
@@ -117,7 +117,13 @@ internal fun FolderPickerDialog(onDismiss: () -> Unit) {
                 places.forEach { (title, dir) -> Chip(title, current == dir) { current = dir } }
             }
             val parent = current.parentFile
-            val media = view?.media.orEmpty()
+            // Read the state once. The LazyColumn below builds its items later, inside
+            // a derived state that Compose re-runs as soon as the folder changes. In
+            // 1.1.4 that block read the state again with view!!: tapping any folder
+            // set it to null for loading and the app crashed with a
+            // NullPointerException before the "Читаю…" branch could replace the list.
+            val shown = view
+            val media = shown?.media.orEmpty()
             Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (parent != null && parent.canRead()) Chip("↑ Наверх", false) { current = parent }
                 if (media.isNotEmpty()) {
@@ -128,41 +134,55 @@ internal fun FolderPickerDialog(onDismiss: () -> Unit) {
                 }
             }
             when {
-                view == null -> Text("Читаю…", color = colors.secondary)
-                view?.readable == false -> Text(
+                shown == null -> Text("Читаю…", color = colors.secondary)
+                !shown.exists -> Text("Такой папки на телефоне нет. Выберите другую.", color = colors.secondary)
+                !shown.readable -> Text(
                     "Нет доступа к этой папке. Разрешите доступ ко всем файлам во вкладке «Файлы» или выберите другую папку.",
                     color = colors.secondary,
                 )
-                else -> LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                    items(view!!.dirs, key = { it.absolutePath }) { dir ->
-                        Text(
-                            "📁 " + dir.name,
-                            color = colors.text,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { current = dir }
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                        )
-                    }
-                    items(media, key = { "m:" + it.absolutePath }) { file ->
-                        Text(
-                            "♪ " + file.name,
-                            color = colors.secondary,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
-                    if (view!!.dirs.isEmpty() && media.isEmpty()) {
-                        item { Text("Здесь нет папок и медиафайлов", color = colors.secondary, modifier = Modifier.padding(8.dp)) }
-                    }
-                }
+                else -> FolderList(shown.dirs, media, onOpen = { current = it })
             }
-            Box(Modifier.padding(top = 4.dp)) {}
+        }
+    }
+}
+
+/**
+ * Folders and media of one folder. Gets plain immutable lists, so the lazy item
+ * builder never touches Compose state that may change while it runs.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.FolderList(
+    dirs: List<File>,
+    media: List<File>,
+    onOpen: (File) -> Unit,
+) {
+    val colors = LocalTropaColors.current
+    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        items(dirs, key = { "d:" + it.absolutePath }) { dir ->
+            Text(
+                "📁 " + dir.name,
+                color = colors.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpen(dir) }
+                    .padding(horizontal = 8.dp, vertical = 12.dp),
+            )
+        }
+        items(media, key = { "m:" + it.absolutePath }) { file ->
+            Text(
+                "♪ " + file.name,
+                color = colors.secondary,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+        if (dirs.isEmpty() && media.isEmpty()) {
+            item(key = "empty") { Text("Здесь нет папок и медиафайлов", color = colors.secondary, modifier = Modifier.padding(8.dp)) }
         }
     }
 }
