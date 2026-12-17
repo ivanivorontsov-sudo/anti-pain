@@ -32,7 +32,7 @@ MIT License. Используются для ограниченного дост
 
 ### AndroidX Media3 (ExoPlayer)
 
-Apache License 2.0. Воспроизведение музыки и видео, очередь и системное уведомление плеера.
+Apache License 2.0. Модули `media3-exoplayer`, `media3-session` и `media3-ui` 1.11.1 (`media3-common` подключается ими). Воспроизведение музыки и видео, очередь, фоновое воспроизведение через `MediaSessionService`, системное уведомление и управление с экрана блокировки, `PlayerView` для видео и миниатюры.
 Проект: https://github.com/androidx/media
 
 ### AndroidX, Material 3, Activity, Lifecycle

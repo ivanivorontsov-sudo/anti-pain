@@ -6,8 +6,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionCode = 4
-val appVersionName = "1.1.2"
+val appVersionCode = 5
+val appVersionName = "1.1.3"
 
 base {
     archivesName.set("Tropa-$appVersionName")

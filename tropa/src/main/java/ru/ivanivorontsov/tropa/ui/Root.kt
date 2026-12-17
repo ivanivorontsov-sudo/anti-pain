@@ -23,6 +23,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -34,6 +35,7 @@ import ru.ivanivorontsov.tropa.files.Browse
 import ru.ivanivorontsov.tropa.files.FilesScreen
 import ru.ivanivorontsov.tropa.files.FilesViewModel
 import ru.ivanivorontsov.tropa.player.MiniPlayer
+import ru.ivanivorontsov.tropa.player.PipState
 import ru.ivanivorontsov.tropa.player.PlayerScreen
 
 private enum class Tab(val label: String) { Files("Файлы"), Apps("Приложения"), Player("Плеер") }
@@ -43,8 +45,13 @@ fun Root() {
     val colors = LocalTropaColors.current
     val files = viewModel<FilesViewModel>()
     val apps = viewModel<AppsViewModel>()
-    var tab by remember { mutableStateOf(Tab.Files) }
-    var fullscreen by remember { mutableStateOf(false) }
+    // Saveable: the open tab survives rotation, dark-mode switches and process restore.
+    var tab by rememberSaveable { mutableStateOf(Tab.Files) }
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    val inPip by PipState.inPip.collectAsState()
+    // In the PiP window only the video is drawn: no bars, no insets.
+    val bare = fullscreen || inPip
+    val shown = if (inPip) Tab.Player else tab
     val snackbar = remember { SnackbarHostState() }
     val browse by files.browse.collectAsState()
     val selection by files.selection.collectAsState()
@@ -56,10 +63,10 @@ fun Root() {
     }
     Scaffold(
         containerColor = colors.canvas,
-        contentWindowInsets = if (fullscreen) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
-        snackbarHost = { SnackbarHost(snackbar) },
+        contentWindowInsets = if (bare) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,
+        snackbarHost = { if (!inPip) SnackbarHost(snackbar) },
         bottomBar = {
-            if (!fullscreen) {
+            if (!bare) {
                 Column {
                     if (tab != Tab.Player) MiniPlayer { tab = Tab.Player }
                     NavigationBar(containerColor = colors.surface) {
@@ -90,7 +97,7 @@ fun Root() {
         },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
+            when (shown) {
                 Tab.Files -> FilesScreen(files) { tab = Tab.Player }
                 Tab.Apps -> AppsScreen(apps, files)
                 Tab.Player -> PlayerScreen { fullscreen = it }

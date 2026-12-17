@@ -527,7 +527,16 @@ private fun ImageViewer(file: File, onDismiss: () -> Unit) {
 private fun TextViewer(file: File, onDismiss: () -> Unit) {
     val colors = LocalTropaColors.current
     var text by remember(file) { mutableStateOf("Читаю…") }
-    LaunchedEffect(file) { text = withContext(Dispatchers.IO) { readSmart(file) } }
+    LaunchedEffect(file) {
+        // An unreadable file (no access, deleted, a FIFO) threw IOException here and crashed Тропа.
+        text = withContext(Dispatchers.IO) {
+            try {
+                readSmart(file)
+            } catch (error: Exception) {
+                "Файл не читается: ${error.message ?: error.javaClass.simpleName}"
+            }
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(colors.canvas)) {
             TextButton(onClick = onDismiss) { Text("Закрыть") }

@@ -216,9 +216,15 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun play(file: File) {
-        val group = ru.ivanivorontsov.tropa.ui.playableSiblings(file, showHidden.value)
-        val index = group.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
-        PlayerRuntime.play(getApplication(), group, index)
+        val hidden = showHidden.value
+        viewModelScope.launch {
+            // Listing a big folder on the main thread froze the UI (ANR) before playback started.
+            val group = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                ru.ivanivorontsov.tropa.ui.playableSiblings(file, hidden)
+            }
+            val index = group.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
+            PlayerRuntime.play(getApplication(), group, index)
+        }
     }
 
     fun enqueue(files: List<File>) {

@@ -11,9 +11,13 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +70,12 @@ object PlayerRuntime {
     private var equalizer: Equalizer? = null
     private var eqSession = C.AUDIO_SESSION_ID_UNSET
     private var appContext: Context? = null
+    private var listener: Player.Listener? = null
+    private var failedInRow = 0
+    private var binder: ListenableFuture<MediaController>? = null
+    private val _leaveMode = MutableStateFlow(LeaveMode.DEFAULT)
+    val leaveMode: StateFlow<LeaveMode> = _leaveMode
+    private var leaveModeLoaded = false
 
     val presets = listOf(
         EqPreset("flat", "Ровно", listOf(0f, 0f, 0f, 0f, 0f)),
@@ -75,15 +85,49 @@ object PlayerRuntime {
         EqPreset("cinema", "Кино", listOf(0.45f, 0.2f, 0f, 0.25f, 0.5f)),
     )
 
+    /** Loads saved preferences once; safe to call from any screen. */
+    fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+        if (!leaveModeLoaded) {
+            leaveModeLoaded = true
+            _leaveMode.value = LeaveMode.from(
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PlaybackPolicy.PREF_LEAVE_MODE, null),
+            )
+        }
+    }
+
+    fun setLeaveMode(mode: LeaveMode) {
+        _leaveMode.value = mode
+        prefs()?.edit()?.putString(PlaybackPolicy.PREF_LEAVE_MODE, mode.id)?.apply()
+    }
+
     fun attach(context: Context, player: ExoPlayer, scope: CoroutineScope): Boolean {
+        init(context)
         appContext = context.applicationContext
         this.scope = scope
+        listener?.let { old -> _player.value?.removeListener(old) }
         _player.value = player
-        player.addListener(object : Player.Listener {
+        failedInRow = 0
+        val events = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 mainHandler().post { publish() }
             }
-        })
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) failedInRow = 0
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                // The old Equalizer is bound to a dead audio session: using it throws.
+                if (eqSession != audioSessionId) releaseEq()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                recoverFromError(player, error)
+            }
+        }
+        listener = events
+        player.addListener(events)
         publish()
         val request = pending ?: return false
         pending = null
@@ -94,6 +138,10 @@ object PlayerRuntime {
     fun detach() {
         sleepJob?.cancel()
         releaseEq()
+        listener?.let { old -> _player.value?.removeListener(old) }
+        listener = null
+        binder?.let { MediaController.releaseFuture(it) }
+        binder = null
         _player.value = null
         scope = null
         sleepMinutes = 0
@@ -111,7 +159,7 @@ object PlayerRuntime {
             return
         }
         pending = request
-        context.startService(Intent(context, PlaybackService::class.java))
+        ensureService(context)
         val created = _player.value
         if (created != null && pending == request) {
             pending = null
@@ -129,6 +177,81 @@ object PlayerRuntime {
         }
         existing.forEach { current.addMediaItem(mediaItem(it)) }
         appContext?.let { persist(it, current) }
+    }
+
+    /**
+     * Starts the playback service. A plain startService is refused while the app is
+     * in the background (IllegalStateException on Android 8+), which used to crash
+     * Тропа. Binding through a MediaController is always allowed and creates the
+     * service as well; Media3 then promotes it to a foreground service itself.
+     */
+    fun ensureService(context: Context) {
+        if (_player.value != null) return
+        val app = context.applicationContext
+        try {
+            app.startService(Intent(app, PlaybackService::class.java))
+        } catch (_: IllegalStateException) {
+            bindService(app)
+        } catch (_: SecurityException) {
+            bindService(app)
+        }
+    }
+
+    private fun bindService(context: Context) {
+        if (binder != null) return
+        try {
+            binder = MediaController.Builder(
+                context,
+                SessionToken(context, android.content.ComponentName(context, PlaybackService::class.java)),
+            ).buildAsync()
+        } catch (_: Exception) {
+            binder = null
+        }
+    }
+
+    fun pause() {
+        _player.value?.pause()
+        publish()
+    }
+
+    /**
+     * Turns the video track off while nobody can see it (screen locked, app in the
+     * background) and back on when the picture returns. Audio keeps playing; the
+     * hardware decoder is released, so the system cannot reclaim it under us.
+     */
+    fun setVideoEnabled(enabled: Boolean) {
+        val current = _player.value ?: return
+        val params = current.trackSelectionParameters
+        if (params.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) == !enabled) return
+        current.trackSelectionParameters = params.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
+            .build()
+    }
+
+    private fun recoverFromError(player: ExoPlayer, error: PlaybackException) {
+        failedInRow++
+        val title = player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty()
+        val next = PlaybackPolicy.nextAfterError(
+            index = player.currentMediaItemIndex,
+            count = player.mediaItemCount,
+            failedInRow = failedInRow,
+            repeatAll = player.repeatMode == Player.REPEAT_MODE_ALL,
+        )
+        val reason = if (error.errorCode in 4000..4999) "формат не поддерживается" else "файл не читается"
+        ru.ivanivorontsov.tropa.ui.UiBus.messages.tryEmit(
+            if (title.isBlank()) "Не воспроизводится: $reason" else "«$title» не воспроизводится: $reason",
+        )
+        mainHandler().post {
+            if (_player.value !== player) return@post
+            if (next != null) {
+                player.seekTo(next, 0L)
+                player.prepare()
+                player.play()
+            } else {
+                player.pause()
+            }
+            publish()
+        }
     }
 
     fun setSpeed(speed: Float) {
@@ -181,7 +304,12 @@ object PlayerRuntime {
     fun applyPreset(preset: EqPreset) {
         val current = _player.value
         if (current == null || preset.id == "flat") {
-            equalizer?.enabled = false
+            // AudioEffect throws IllegalStateException once its session is gone.
+            try {
+                equalizer?.enabled = false
+            } catch (_: RuntimeException) {
+                releaseEq()
+            }
             presetId.value = preset.id
             publish()
             return
@@ -208,6 +336,7 @@ object PlayerRuntime {
             presetId.value = preset.id
             eqSupported.value = true
         } catch (_: Exception) {
+            releaseEq()
             eqSupported.value = false
         }
         publish()
@@ -247,6 +376,8 @@ object PlayerRuntime {
     }
 
     private fun apply(player: ExoPlayer, request: PlayRequest) {
+        failedInRow = 0
+        setVideoEnabled(true)
         val items = request.files.map { mediaItem(it) }
         player.setMediaItems(items, request.index.coerceIn(0, items.lastIndex), 0L)
         player.prepare()
@@ -321,7 +452,10 @@ object PlayerRuntime {
     }
 
     private fun releaseEq() {
-        equalizer?.release()
+        try {
+            equalizer?.release()
+        } catch (_: RuntimeException) {
+        }
         equalizer = null
         eqSession = C.AUDIO_SESSION_ID_UNSET
     }

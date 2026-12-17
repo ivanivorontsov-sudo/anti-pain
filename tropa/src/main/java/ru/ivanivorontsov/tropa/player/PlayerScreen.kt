@@ -45,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,6 +57,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,12 +66,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import ru.ivanivorontsov.tropa.MainActivity
 import ru.ivanivorontsov.tropa.R
 import ru.ivanivorontsov.tropa.ui.LocalTropaColors
 import ru.ivanivorontsov.tropa.ui.formatTime
@@ -122,6 +129,9 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
     val colors = LocalTropaColors.current
     val player = PlayerRuntime.player.collectAsState().value
     val face by PlayerRuntime.face.collectAsState()
+    val inPip by PipState.inPip.collectAsState()
+    val pipSupported by PipState.supported.collectAsState()
+    val leaveMode by PlayerRuntime.leaveMode.collectAsState()
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -130,7 +140,7 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
         ) {
             notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (player == null) context.startService(android.content.Intent(context, PlaybackService::class.java))
+        if (player == null) PlayerRuntime.ensureService(context)
     }
     if (!face.active || player == null) {
         EmptyPlayer()
@@ -139,8 +149,9 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
     val video = face.video
     val playing = face.showPause
     var showControls by remember(player) { mutableStateOf(true) }
-    var fullscreen by remember { mutableStateOf(false) }
-    var zoom by remember { mutableStateOf(false) }
+    // Saveable so a rotation or a theme switch keeps the chosen layout.
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var zoom by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
     DisposableEffect(Unit) {
         onDispose { onFullscreen(false) }
@@ -152,8 +163,14 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
         } else {
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+        val insets = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+        if (fullscreen) {
+            insets.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insets.hide(WindowInsetsCompat.Type.systemBars())
+        }
         onDispose {
             activity.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            insets.show(WindowInsetsCompat.Type.systemBars())
         }
     }
     DisposableEffect(video, playing) {
@@ -169,8 +186,10 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
     }
     if (video) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            VideoStage(player, zoom) { showControls = !showControls }
-            if (showControls) {
+            // The same VideoStage node stays in the tree when PiP opens, so the
+            // surface is not recreated and the picture does not blink.
+            VideoStage(player, zoom, interactive = !inPip) { showControls = !showControls }
+            if (showControls && !inPip) {
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -180,13 +199,18 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
                 ) {
                     Text(face.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Transport(face, light = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ScrollChips {
                         Chip("Во весь экран", fullscreen) { fullscreen = !fullscreen }
                         Chip(if (zoom) "Заполнить" else "Вместить", zoom) { zoom = !zoom }
+                        if (pipSupported) {
+                            Chip("Миниатюра", false) { (context as? MainActivity)?.enterPip() }
+                        }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    LeaveModeChips(leaveMode, pipSupported)
                 }
             }
-            if (face.buffering) {
+            if (face.buffering && !inPip) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White, strokeWidth = 2.dp)
             }
         }
@@ -205,6 +229,19 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
             Transport(face, light = false)
             OptionRow(face)
             Queue(face)
+        }
+    }
+}
+
+/** "When leaving Тропа" choice: miniature, sound in the background, or pause. */
+@Composable
+private fun LeaveModeChips(mode: LeaveMode, pipSupported: Boolean) {
+    Text("При выходе из Тропы", color = Color(0xFFBDBDBD), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+    ScrollChips {
+        LeaveMode.entries.forEach { item ->
+            if (item != LeaveMode.PIP || pipSupported) {
+                Chip(item.title, mode == item) { PlayerRuntime.setLeaveMode(item) }
+            }
         }
     }
 }
@@ -229,9 +266,7 @@ private fun EmptyPlayer() {
 private fun Artwork(player: Player, track: Int) {
     val colors = LocalTropaColors.current
     val bytes = player.mediaMetadata.artworkData
-    val image = remember(bytes, track) {
-        bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-    }
+    val image = remember(bytes, track) { decodeArtwork(bytes) }
     Box(
         Modifier
             .fillMaxWidth()
@@ -413,16 +448,48 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     )
 }
 
+/**
+ * Cover art from file tags can be several thousand pixels wide. Decoding it at full
+ * size on every track change exhausted memory on long playlists, so it is
+ * downsampled to about 1024 px. A broken picture gives no artwork instead of a crash.
+ */
+private fun decodeArtwork(bytes: ByteArray?): androidx.compose.ui.graphics.ImageBitmap? {
+    if (bytes == null || bytes.isEmpty()) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = PlaybackPolicy.sampleSize(bounds.outWidth, bounds.outHeight)
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+    } catch (_: OutOfMemoryError) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoStage(player: Player, zoom: Boolean, onToggleControls: () -> Unit) {
+private fun VideoStage(player: Player, zoom: Boolean, interactive: Boolean = true, onToggleControls: () -> Unit) {
     val context = LocalContext.current
     val activity = context as Activity
     val audio = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as AudioManager }
     val scope = rememberCoroutineScope()
     val tap = remember { TapMemory() }
     var hint by remember { mutableStateOf<String?>(null) }
-    Box(Modifier.fillMaxSize()) {
+    DisposableEffect(Unit) {
+        onDispose { PipState.sourceRect.value = null }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val b = coords.boundsInWindow()
+                val rect = android.graphics.Rect(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt())
+                if (PipState.sourceRect.value != rect) PipState.sourceRect.value = rect
+            },
+    ) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { inflaterContext ->
@@ -435,9 +502,14 @@ private fun VideoStage(player: Player, zoom: Boolean, onToggleControls: () -> Un
             },
             update = { view ->
                 if (view.player !== player) view.player = player
-                view.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                view.resizeMode = if (zoom && interactive) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             },
+            // Without this the PlayerView stayed registered on the long-lived player
+            // after the screen was left or the activity was recreated: the player kept
+            // a dead surface and leaked the whole Activity on every visit.
+            onRelease = { view -> view.player = null },
         )
+        if (!interactive) return@Box
         Box(
             Modifier
                 .fillMaxSize()

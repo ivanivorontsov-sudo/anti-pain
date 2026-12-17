@@ -8,6 +8,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
@@ -36,8 +37,20 @@ class PlaybackService : MediaSessionService() {
             .build()
         provider.setSmallIcon(R.drawable.ic_stat_tropa)
         setMediaNotificationProvider(provider)
+        // Android 12+ may refuse to promote the service to the foreground (battery
+        // saver, vendor limits). Media3 reports it here instead of crashing.
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                PlayerRuntime.persistNow()
+            }
+        })
 
-        val player = ExoPlayer.Builder(this)
+        // Decoder fallback: if the preferred hardware decoder fails to start
+        // (busy, released after a screen lock, unsupported profile), ExoPlayer
+        // tries the next one instead of failing playback.
+        val renderers = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+        val player = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -84,9 +97,14 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val playing = session?.player?.playWhenReady == true && (session?.player?.mediaItemCount ?: 0) > 0
+        val player = session?.player
+        val playing = player != null && player.playWhenReady && player.mediaItemCount > 0
         if (!playing) {
-            stopSelf()
+            PlayerRuntime.persistNow()
+            pauseAllPlayersAndStopSelf()
+        } else {
+            // The screen is gone with the task: keep only the sound.
+            PlayerRuntime.setVideoEnabled(false)
         }
     }
 
