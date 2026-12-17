@@ -11,7 +11,7 @@ echo Ставлю библиотеки, если их ещё нет...
 %PY% -m pip install -r "%~dp0requirements.txt"
 if errorlevel 1 goto fail
 echo.
-echo Открываю «Во весь лист». Это окно не закрывайте, пока печатаете.
+echo Открываю окно «Во весь лист» (без браузера).
 %PY% -m fullsheet
 if errorlevel 1 goto fail
 goto eof

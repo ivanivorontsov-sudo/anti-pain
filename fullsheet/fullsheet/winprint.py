@@ -6,6 +6,9 @@ from __future__ import annotations
 import sys
 
 
+last_caps = None  # геометрия страницы последней печати через драйвер (для диагностики)
+
+
 def list_printers() -> list[dict]:
     if sys.platform != "win32":
         return []
@@ -15,7 +18,9 @@ def list_printers() -> list[dict]:
         return []
 
 
-def print_via_driver(printer_name: str, image, paper_id: str, borderless: bool, copies: int) -> str:
+def print_via_driver(
+    printer_name: str, image, paper_id: str, borderless: bool, copies: int, output: str | None = None
+) -> str:
     """Печать тем же путём, что системный диалог Windows: через драйвер Epson, не RAW.
 
     Очередь Windows 11 (WSD, EpsonNet Print, монитор языка) принимает RAW ESC/P-R,
@@ -24,7 +29,7 @@ def print_via_driver(printer_name: str, image, paper_id: str, borderless: bool, 
     """
     if sys.platform != "win32":
         raise ConnectionError("печать через драйвер Windows доступна только в Windows")
-    return _print_via_driver(printer_name, image, paper_id, borderless, copies)
+    return _print_via_driver(printer_name, image, paper_id, borderless, copies, output)
 
 
 def write_raw(printer_name: str, payload: bytes) -> None:
@@ -277,38 +282,66 @@ def _driver_forms(winspool, printer_name: str) -> tuple[list[int], list[str]]:
 
 
 def _bitmap(image) -> tuple[bytes, bytes, int, int]:
+    """24-битный DIB снизу вверх (BGR, строки по 4 байта) для StretchDIBits."""
     import struct
 
     rgb = image.convert("RGB")
     width, height = rgb.size
-    raw = rgb.tobytes()
-    row_bytes = width * 3
-    pad = (4 - (row_bytes % 4)) % 4
-    stride = row_bytes + pad
-    pixels = bytearray()
-    for y in range(height - 1, -1, -1):
-        start = y * row_bytes
-        line = raw[start : start + row_bytes]
-        swapped = bytearray(row_bytes)
-        swapped[0::3] = line[2::3]
-        swapped[1::3] = line[1::3]
-        swapped[2::3] = line[0::3]
-        pixels += swapped
-        if pad:
-            pixels += b"\x00" * pad
+    stride = (width * 3 + 3) & ~3
+    pixels = rgb.tobytes("raw", "BGR", stride, -1)
     header = struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, stride * height, 0, 0, 0, 0)
-    return header, bytes(pixels), width, height
+    return header, pixels, width, height
 
 
-def _print_via_driver(printer_name: str, image, paper_id: str, borderless: bool, copies: int) -> str:
-    import ctypes
-    from ctypes import wintypes
+def crop_for_page(image, placement):
+    """Вырезает из снимка ровно то, что ляжет на страницу (без искажения пропорций)."""
+    box = (
+        placement.src_x,
+        placement.src_y,
+        placement.src_x + placement.src_w,
+        placement.src_y + placement.src_h,
+    )
+    if box == (0, 0, image.width, image.height):
+        return image
+    return image.crop(box)
 
-    from .forms import choose_form, is_borderless_name
 
-    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
-    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
-    _bind(winspool, ctypes, wintypes)
+def _settings_dir():
+    import os
+    from pathlib import Path
+
+    root = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return Path(root) / "VoVesList"
+
+
+def _saved_path(printer_name: str):
+    import hashlib
+
+    digest = hashlib.sha1(printer_name.encode("utf-8")).hexdigest()[:16]
+    return _settings_dir() / f"devmode-{digest}.bin"
+
+
+def load_saved_devmode(printer_name: str) -> bytes | None:
+    try:
+        return _saved_path(printer_name).read_bytes() or None
+    except OSError:
+        return None
+
+
+def save_devmode(printer_name: str, data: bytes) -> None:
+    path = _saved_path(printer_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def forget_devmode(printer_name: str) -> None:
+    try:
+        _saved_path(printer_name).unlink()
+    except OSError:
+        pass
+
+
+def _bind_docprops(winspool, ctypes, wintypes) -> None:
     winspool.DocumentPropertiesW.argtypes = [
         ctypes.c_void_p,
         wintypes.HANDLE,
@@ -319,121 +352,285 @@ def _print_via_driver(printer_name: str, image, paper_id: str, borderless: bool,
     ]
     winspool.DocumentPropertiesW.restype = ctypes.c_long
 
+
+DM_OUT_BUFFER = 2
+DM_IN_PROMPT = 4
+DM_IN_BUFFER = 8
+IDOK = 1
+
+
+def _starting_devmode(winspool, ctypes, handle, printer_name: str):
+    """DEVMODE драйвера: сохранённый в «Настройках драйвера» или по умолчанию."""
+    size = winspool.DocumentPropertiesW(None, handle, printer_name, None, None, 0)
+    if size <= 0:
+        raise ConnectionError("драйвер принтера не отдал параметры страницы")
+    buffer = ctypes.create_string_buffer(size)
+    if winspool.DocumentPropertiesW(None, handle, printer_name, buffer, None, DM_OUT_BUFFER) < 0:
+        raise ConnectionError("драйвер принтера не прочитал параметры страницы")
+    saved = load_saved_devmode(printer_name)
+    if saved and len(saved) == size:
+        incoming = ctypes.create_string_buffer(saved, size)
+        merged = ctypes.create_string_buffer(size)
+        if winspool.DocumentPropertiesW(
+            None, handle, printer_name, merged, incoming, DM_IN_BUFFER | DM_OUT_BUFFER
+        ) >= 0:
+            return merged, size, True
+    return buffer, size, False
+
+
+def driver_settings_dialog(printer_name: str, hwnd: int = 0) -> bool:
+    """Открывает родные «Настройки печати» драйвера (там у Epson флажок «Без полей»).
+
+    Выбор сохраняется для этой очереди и берётся при каждой печати из программы.
+    True — пользователь нажал OK.
+    """
+    if sys.platform != "win32":
+        raise ConnectionError("настройки драйвера есть только в Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    _bind(winspool, ctypes, wintypes)
+    _bind_docprops(winspool, ctypes, wintypes)
     handle = wintypes.HANDLE()
     if not winspool.OpenPrinterW(printer_name, ctypes.byref(handle), None):
         raise ConnectionError(f"Windows не открыла очередь «{printer_name}»")
     try:
-        size = winspool.DocumentPropertiesW(None, handle, printer_name, None, None, 0)
-        if size <= 0:
-            raise ConnectionError("драйвер Epson не отдал параметры страницы")
-        buffer = ctypes.create_string_buffer(size)
-        if winspool.DocumentPropertiesW(None, handle, printer_name, buffer, None, 2) < 0:
-            raise ConnectionError("драйвер Epson не прочитал параметры страницы")
-        devmode = _devmode_type().from_buffer(buffer)
+        current, size, _saved = _starting_devmode(winspool, ctypes, handle, printer_name)
+        result = ctypes.create_string_buffer(size)
+        answer = winspool.DocumentPropertiesW(
+            hwnd or None,
+            handle,
+            printer_name,
+            result,
+            current,
+            DM_IN_BUFFER | DM_IN_PROMPT | DM_OUT_BUFFER,
+        )
+        if answer == IDOK:
+            save_devmode(printer_name, result.raw[:size])
+            return True
+        return False
+    finally:
+        winspool.ClosePrinter(handle)
+
+
+def compose_note(form_name: str, chosen: bool, borderless: bool, caps, ticket_note: str, saved: bool) -> str:
+    """Честный итог для человека: что реально сделал драйвер с полями."""
+    from .pagefit import describe_margins
+
+    parts = []
+    if chosen:
+        parts.append(f"Драйвер, формат «{form_name}».")
+    else:
+        parts.append("В драйвере нет этого формата: лист ушёл с бумагой из настроек принтера.")
+    if saved:
+        parts.append("Взяты ваши «Настройки драйвера».")
+    if borderless and caps.is_borderless():
+        parts.append("Драйвер подтвердил печать без полей: снимок идёт до края листа.")
+    elif borderless:
+        parts.append(
+            f"Драйвер оставил непечатаемые поля ({describe_margins(caps)}): снимок доведён до них, "
+            "дальше механизм на этом формате не печатает."
+        )
+        if ticket_note:
+            parts.append(f"({ticket_note}.)")
+        parts.append(
+            "Чтобы убрать поля: кнопка «Настройки драйвера…» → флажок «Без полей» (программа запомнит), "
+            "или печать по Wi‑Fi (ESC/P-R) — там без полей идёт без драйвера."
+        )
+    else:
+        parts.append(f"Поля драйвера: {describe_margins(caps)}.")
+    parts.append("Если на экране принтера вопрос о бумаге, нажмите OK.")
+    return " ".join(parts)
+
+
+def _bind_gdi(ctypes, wintypes):
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+    gdi.CreateDCW.restype = wintypes.HANDLE
+    gdi.DeleteDC.argtypes = [wintypes.HANDLE]
+    gdi.DeleteDC.restype = wintypes.BOOL
+    gdi.StartDocW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    gdi.StartDocW.restype = ctypes.c_int
+    gdi.EndDoc.argtypes = [wintypes.HANDLE]
+    gdi.EndDoc.restype = ctypes.c_int
+    gdi.AbortDoc.argtypes = [wintypes.HANDLE]
+    gdi.AbortDoc.restype = ctypes.c_int
+    gdi.StartPage.argtypes = [wintypes.HANDLE]
+    gdi.StartPage.restype = ctypes.c_int
+    gdi.EndPage.argtypes = [wintypes.HANDLE]
+    gdi.EndPage.restype = ctypes.c_int
+    gdi.GetDeviceCaps.argtypes = [wintypes.HANDLE, ctypes.c_int]
+    gdi.GetDeviceCaps.restype = ctypes.c_int
+    gdi.SetStretchBltMode.argtypes = [wintypes.HANDLE, ctypes.c_int]
+    gdi.SetStretchBltMode.restype = ctypes.c_int
+    gdi.SetBrushOrgEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+    gdi.SetBrushOrgEx.restype = wintypes.BOOL
+    gdi.StretchDIBits.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        wintypes.DWORD,
+    ]
+    gdi.StretchDIBits.restype = ctypes.c_int
+    return gdi
+
+
+def _driver_devmode(printer_name: str, paper_id: str, borderless: bool, copies: int) -> dict:
+    """DEVMODE для задания: формат листа, копии и «без полей» через PrintTicket."""
+    import ctypes
+    from ctypes import wintypes
+
+    from . import printticket
+    from .forms import choose_form
+
+    winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
+    _bind(winspool, ctypes, wintypes)
+    _bind_docprops(winspool, ctypes, wintypes)
+    handle = wintypes.HANDLE()
+    if not winspool.OpenPrinterW(printer_name, ctypes.byref(handle), None):
+        raise ConnectionError(f"Windows не открыла очередь «{printer_name}»")
+    try:
+        start, size, saved = _starting_devmode(winspool, ctypes, handle, printer_name)
+        devmode = _devmode_type().from_buffer(start)
         ids, names = _driver_forms(winspool, printer_name)
         chosen = choose_form(names, paper_id, borderless)
         form_name = ""
+        buffer = start
         if chosen is not None:
             devmode.dmFields |= 0x1 | 0x2 | 0x100
             devmode.dmOrientation = 1
             devmode.dmPaperSize = ids[chosen]
-            devmode.dmCopies = max(1, min(copies, 20))
+            devmode.dmCopies = copies
             form_name = names[chosen]
-            if winspool.DocumentPropertiesW(None, handle, printer_name, buffer, buffer, 2 | 8) < 0:
-                raise ConnectionError(f"драйвер Epson не принял формат «{form_name}»")
-        gdi.CreateDCW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
-        gdi.CreateDCW.restype = wintypes.HANDLE
-        gdi.DeleteDC.argtypes = [wintypes.HANDLE]
-        gdi.DeleteDC.restype = wintypes.BOOL
-        gdi.StartDocW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
-        gdi.StartDocW.restype = ctypes.c_int
-        gdi.EndDoc.argtypes = [wintypes.HANDLE]
-        gdi.EndDoc.restype = ctypes.c_int
-        gdi.StartPage.argtypes = [wintypes.HANDLE]
-        gdi.StartPage.restype = ctypes.c_int
-        gdi.EndPage.argtypes = [wintypes.HANDLE]
-        gdi.EndPage.restype = ctypes.c_int
-        gdi.GetDeviceCaps.argtypes = [wintypes.HANDLE, ctypes.c_int]
-        gdi.GetDeviceCaps.restype = ctypes.c_int
-        gdi.StretchDIBits.argtypes = [
-            wintypes.HANDLE,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_uint,
-            wintypes.DWORD,
-        ]
-        gdi.StretchDIBits.restype = ctypes.c_int
-
-        dc = gdi.CreateDCW("WINSPOOL", printer_name, None, buffer)
-        if not dc:
-            raise ConnectionError("Windows не открыла контекст печати драйвера Epson")
-        try:
-            class DocInfo(ctypes.Structure):
-                _fields_ = [
-                    ("cbSize", ctypes.c_int),
-                    ("lpszDocName", wintypes.LPCWSTR),
-                    ("lpszOutput", wintypes.LPCWSTR),
-                    ("lpszDatatype", wintypes.LPCWSTR),
-                    ("fwType", wintypes.DWORD),
-                ]
-
-            info = DocInfo(ctypes.sizeof(DocInfo), "Во весь лист", None, None, 0)
-            if gdi.StartDocW(dc, ctypes.byref(info)) <= 0:
-                raise ConnectionError("драйвер Epson не начал документ")
-            try:
-                header, pixels, width, height = _bitmap(image)
-                info_buf = ctypes.create_string_buffer(header)
-                pixel_buf = ctypes.create_string_buffer(pixels)
-                page_w = gdi.GetDeviceCaps(dc, 8) or width
-                page_h = gdi.GetDeviceCaps(dc, 10) or height
-                repeats = 1 if chosen is not None else copies
-                for _copy in range(repeats):
-                    if gdi.StartPage(dc) <= 0:
-                        raise ConnectionError("драйвер Epson не начал страницу")
-                    drawn = gdi.StretchDIBits(
-                        dc,
-                        0,
-                        0,
-                        page_w,
-                        page_h,
-                        0,
-                        0,
-                        width,
-                        height,
-                        pixel_buf,
-                        info_buf,
-                        0,
-                        0x00CC0020,
-                    )
-                    if drawn <= 0:
-                        raise ConnectionError("драйвер Epson не принял изображение")
-                    if gdi.EndPage(dc) <= 0:
-                        raise ConnectionError("драйвер Epson не закрыл страницу")
-            finally:
-                gdi.EndDoc(dc)
-        finally:
-            gdi.DeleteDC(dc)
+            buffer = ctypes.create_string_buffer(size)
+            if winspool.DocumentPropertiesW(
+                None, handle, printer_name, buffer, start, DM_IN_BUFFER | DM_OUT_BUFFER
+            ) < 0:
+                raise ConnectionError(f"драйвер не принял формат «{form_name}»")
+        ticket_note = ""
+        if borderless:
+            ticketed, ticket_note = printticket.request_borderless(printer_name, buffer.raw[:size])
+            if ticketed:
+                buffer = ctypes.create_string_buffer(ticketed, len(ticketed))
     finally:
         winspool.ClosePrinter(handle)
+    return {
+        "buffer": buffer,
+        "chosen": chosen is not None,
+        "form": form_name,
+        "ticket": ticket_note,
+        "saved": saved,
+    }
 
-    if chosen is None:
-        return (
-            "В драйвере Epson нет этого формата, поэтому лист ушёл с бумагой, "
-            "которая выбрана в свойствах принтера. Если на экране принтера вопрос о бумаге, нажмите OK."
-        )
-    if borderless and is_borderless_name(form_name):
-        return f"Драйвер Epson, формат «{form_name}». Если на экране принтера вопрос о бумаге, нажмите OK."
-    if borderless:
-        return (
-            f"Драйвер Epson печатает формат «{form_name}» с полями около 3 мм: "
-            "варианта без полей в этом драйвере нет. Если на экране принтера вопрос о бумаге, нажмите OK."
-        )
-    return f"Драйвер Epson, формат «{form_name}». Если на экране принтера вопрос о бумаге, нажмите OK."
+
+def driver_page_info(printer_name: str, paper_id: str, borderless: bool) -> dict:
+    """Что сделает драйвер с этим листом, без печати: поля из GetDeviceCaps."""
+    if sys.platform != "win32":
+        raise ConnectionError("проверка драйвера доступна только в Windows")
+    import ctypes
+    from ctypes import wintypes
+
+    from .pagefit import DeviceCaps
+
+    job = _driver_devmode(printer_name, paper_id, borderless, 1)
+    gdi = _bind_gdi(ctypes, wintypes)
+    dc = gdi.CreateDCW("WINSPOOL", printer_name, None, job["buffer"])
+    if not dc:
+        raise ConnectionError("Windows не открыла контекст печати драйвера")
+    try:
+        caps = DeviceCaps.from_getter(lambda index: gdi.GetDeviceCaps(dc, index))
+    finally:
+        gdi.DeleteDC(dc)
+    return {
+        "caps": caps,
+        "form": job["form"],
+        "chosen": job["chosen"],
+        "ticket": job["ticket"],
+        "saved": job["saved"],
+        "borderless": caps.is_borderless(),
+        "note": compose_note(job["form"], job["chosen"], borderless, caps, job["ticket"], job["saved"]),
+    }
+
+
+def _print_via_driver(
+    printer_name: str, image, paper_id: str, borderless: bool, copies: int, output: str | None = None
+) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    from .pagefit import DeviceCaps, place
+
+    global last_caps
+    copies = max(1, min(copies, 20))
+    job = _driver_devmode(printer_name, paper_id, borderless, copies)
+    gdi = _bind_gdi(ctypes, wintypes)
+    dc = gdi.CreateDCW("WINSPOOL", printer_name, None, job["buffer"])
+    if not dc:
+        raise ConnectionError("Windows не открыла контекст печати драйвера")
+    try:
+        caps = DeviceCaps.from_getter(lambda index: gdi.GetDeviceCaps(dc, index))
+        last_caps = caps
+        placement = place(caps, image.width, image.height)
+        header, pixels, width, height = _bitmap(crop_for_page(image, placement))
+        info_buf = ctypes.create_string_buffer(header)
+        pixel_buf = ctypes.create_string_buffer(pixels, len(pixels))
+        gdi.SetStretchBltMode(dc, 4)  # HALFTONE: плавное масштабирование фото
+        gdi.SetBrushOrgEx(dc, 0, 0, None)
+
+        class DocInfo(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", ctypes.c_int),
+                ("lpszDocName", wintypes.LPCWSTR),
+                ("lpszOutput", wintypes.LPCWSTR),
+                ("lpszDatatype", wintypes.LPCWSTR),
+                ("fwType", wintypes.DWORD),
+            ]
+
+        info = DocInfo(ctypes.sizeof(DocInfo), "Во весь лист", output, None, 0)
+        if gdi.StartDocW(dc, ctypes.byref(info)) <= 0:
+            raise ConnectionError("драйвер не начал документ")
+        finished = False
+        try:
+            repeats = 1 if job["chosen"] else copies
+            for _copy in range(repeats):
+                if gdi.StartPage(dc) <= 0:
+                    raise ConnectionError("драйвер не начал страницу")
+                drawn = gdi.StretchDIBits(
+                    dc,
+                    placement.dest_x,
+                    placement.dest_y,
+                    placement.dest_w,
+                    placement.dest_h,
+                    0,
+                    0,
+                    width,
+                    height,
+                    pixel_buf,
+                    info_buf,
+                    0,
+                    0x00CC0020,
+                )
+                if drawn <= 0:
+                    raise ConnectionError("драйвер не принял изображение")
+                if gdi.EndPage(dc) <= 0:
+                    raise ConnectionError("драйвер не закрыл страницу")
+            finished = True
+        finally:
+            if finished:
+                gdi.EndDoc(dc)
+            else:
+                gdi.AbortDoc(dc)
+    finally:
+        gdi.DeleteDC(dc)
+
+    return compose_note(job["form"], job["chosen"], borderless, caps, job["ticket"], job["saved"])

@@ -10,44 +10,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import discover, transport, winprint
-from .imageutil import (
-    crop_outside,
-    jpeg_bytes,
-    open_image,
-    orient,
-    page_image,
-    raster_bytes,
-    render_raster,
-    sheet_preview,
-    test_sheet,
-)
-from .papers import (
-    DEFAULT_PAPER,
-    EXPANSIONS,
-    FITS,
-    MEDIA_TYPES,
-    PAPERS,
-    QUALITIES,
-    get_paper,
-    media_id,
-    quality_byte,
-)
+from . import discover, transport
+from .imageutil import jpeg_bytes, open_image, render_raster, sheet_preview, test_sheet
+from .jobs import describe, make_settings, prepare, run_print, scale_geometry
+from .papers import DEFAULT_PAPER, MEDIA_TYPES, PAPERS, QUALITIES
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_UPLOAD = 50 * 1024 * 1024
-
-OFFICIAL_NOTE = (
-    "Снимок увеличен за край листа. Белой рамки на бумаге не будет, края кадра чуть обрежутся."
-)
-BORDER_NOTE = (
-    "Снимок закрывает всю область печати. По краю остаётся около 3 мм: "
-    "на этом формате механизм L3260 столько не запечатывает."
-)
-EXPERIMENTAL_NOTE = (
-    "Epson гарантирует печать без полей на 10×15, 9×13, 16:9 и открытке 100×148. "
-    "На этом формате та же команда экспериментальная: у края может остаться тонкая полоса или смаз."
-)
 
 
 class Studio:
@@ -73,97 +42,13 @@ class Studio:
             return self.image.copy(), self.filename, self.test, self.token
 
 
-def scale_geometry(geom, max_side: int):
-    long_side = max(geom.paper.width_px, geom.paper.height_px)
-    if long_side <= max_side:
-        return geom
-    factor = max_side / long_side
-    from .papers import Geometry, Paper
-
-    def scaled(value: int) -> int:
-        return int(round(value * factor))
-
-    paper = Paper(
-        id=geom.paper.id,
-        title=geom.paper.title,
-        detail=geom.paper.detail,
-        media_id=geom.paper.media_id,
-        width_px=max(1, scaled(geom.paper.width_px)),
-        height_px=max(1, scaled(geom.paper.height_px)),
-        official_borderless=geom.paper.official_borderless,
-        width_mm=geom.paper.width_mm,
-        height_mm=geom.paper.height_mm,
-    )
-    left, top, right, bottom = scaled(geom.left), scaled(geom.top), scaled(geom.right), scaled(geom.bottom)
-    printable_w = paper.width_px - left - right
-    printable_h = paper.height_px - top - bottom
-    if printable_w < 1 or printable_h < 1:
-        return geom
-    return Geometry(
-        paper=paper,
-        borderless=geom.borderless,
-        left=left,
-        top=top,
-        right=right,
-        bottom=bottom,
-        printable_w=printable_w,
-        printable_h=printable_h,
-    )
-
-
 def _settings(query: dict) -> dict:
-    paper = get_paper((query.get("paper") or [DEFAULT_PAPER])[0])
-    borderless = (query.get("borderless") or ["1"])[0] not in ("0", "false", "off")
-    expansion = (query.get("expansion") or ["driver"])[0]
-    fit = (query.get("fit") or ["auto"])[0]
-    if expansion not in EXPANSIONS:
-        raise ValueError("неизвестный вылет за край")
-    if fit not in FITS:
-        raise ValueError("неизвестная ориентация")
-    return {
-        "paper": paper,
-        "borderless": borderless,
-        "expansion": expansion,
-        "fit": fit,
-        "geometry": paper.geometry(borderless),
-    }
-
-
-def describe(image, settings: dict, rotated: bool) -> dict:
-    geom = settings["geometry"]
-    paper = settings["paper"]
-    outside = round(crop_outside(image, geom, settings["expansion"]) * 100)
-    if settings["borderless"] and not paper.official_borderless:
-        note = EXPERIMENTAL_NOTE
-        warning = True
-    elif settings["borderless"]:
-        note = OFFICIAL_NOTE
-        warning = False
-    else:
-        note = BORDER_NOTE
-        warning = False
-    return {
-        "paper": paper.id,
-        "title": paper.title,
-        "sheet": f"{_mm(paper.width_mm)}×{_mm(paper.height_mm)} мм",
-        "borderless": settings["borderless"],
-        "official": paper.official_borderless,
-        "warning": warning,
-        "note": note,
-        "cropPercent": outside,
-        "rotated": rotated,
-        "filename": "",
-    }
-
-
-def _mm(value: float) -> str:
-    text = f"{value:.1f}".rstrip("0").rstrip(".")
-    return text.replace(".", ",")
-
-
-def prepare(image, settings: dict):
-    oriented, rotated = orient(image, settings["geometry"], settings["expansion"], settings["fit"])
-    return oriented, rotated
+    return make_settings(
+        (query.get("paper") or [DEFAULT_PAPER])[0],
+        (query.get("borderless") or ["1"])[0] not in ("0", "false", "off"),
+        (query.get("expansion") or ["driver"])[0],
+        (query.get("fit") or ["auto"])[0],
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -317,49 +202,9 @@ class Handler(BaseHTTPRequestHandler):
         if copies < 1 or copies > 20:
             raise ValueError("число копий от 1 до 20")
         target = transport.parse_target(body.get("target") or {})
-        raster = render_raster(image, settings["geometry"], settings["expansion"])
-        if target.kind == "windows":
-            bitmap = page_image(raster, settings["geometry"])
-            note = winprint.print_via_driver(
-                target.name,
-                bitmap,
-                settings["paper"].id,
-                settings["borderless"],
-                copies,
-            )
-            self._json(
-                {
-                    "ok": True,
-                    "bytes": 0,
-                    "copies": copies,
-                    "target": target.label(),
-                    "via": "driver",
-                    "note": note,
-                    "cropPercent": info["cropPercent"],
-                }
-            )
-            return
-        from .escpr import encode_job
-
-        payload = encode_job(
-            raster_bytes(raster),
-            settings["geometry"],
-            media_id(media_name),
-            quality_byte(quality_name),
-        )
-        for _copy in range(copies):
-            transport.transmit(target, payload)
-        self._json(
-            {
-                "ok": True,
-                "bytes": len(payload),
-                "copies": copies,
-                "target": target.label(),
-                "via": "escpr",
-                "note": info["note"] + " Если на экране принтера вопрос о бумаге, нажмите OK.",
-                "cropPercent": info["cropPercent"],
-            }
-        )
+        result = run_print(image, settings, target, media_name, quality_name, copies)
+        result["cropPercent"] = info["cropPercent"]
+        self._json(result)
 
     def _json(self, payload: dict) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
