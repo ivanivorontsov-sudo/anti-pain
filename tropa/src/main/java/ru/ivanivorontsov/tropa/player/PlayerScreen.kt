@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
@@ -152,6 +153,7 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
     // Saveable so a rotation or a theme switch keeps the chosen layout.
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     var zoom by rememberSaveable { mutableStateOf(false) }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(fullscreen) { onFullscreen(fullscreen) }
     DisposableEffect(Unit) {
         onDispose { onFullscreen(false) }
@@ -178,8 +180,8 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
         if (video && playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     }
-    LaunchedEffect(showControls, video, playing) {
-        if (showControls && video && playing) {
+    LaunchedEffect(showControls, video, playing, showLibrary) {
+        if (showControls && video && playing && !showLibrary) {
             delay(3200)
             showControls = false
         }
@@ -205,6 +207,11 @@ fun PlayerScreen(onFullscreen: (Boolean) -> Unit) {
                         if (pipSupported) {
                             Chip("Миниатюра", false) { (context as? MainActivity)?.enterPip() }
                         }
+                        Chip("Папка и порядок", showLibrary) { showLibrary = !showLibrary }
+                    }
+                    if (showLibrary) {
+                        Spacer(Modifier.height(8.dp))
+                        LibraryControls(light = true)
                     }
                     Spacer(Modifier.height(8.dp))
                     LeaveModeChips(leaveMode, pipSupported)
@@ -255,10 +262,12 @@ private fun EmptyPlayer() {
     ) {
         Text("Плеер", style = MaterialTheme.typography.headlineLarge, color = colors.text)
         Text(
-            "Откройте песню или видео в файлах. Тропа возьмёт в очередь всю папку и запомнит место.",
+            "Откройте песню или видео в файлах или выберите папку здесь. Тропа возьмёт в очередь всю папку и запомнит место.",
             color = colors.secondary,
             modifier = Modifier.padding(top = 8.dp),
         )
+        Spacer(Modifier.height(16.dp))
+        LibraryControls(light = false)
     }
 }
 
@@ -329,19 +338,25 @@ private fun Transport(face: PlayerFace, light: Boolean) {
         androidx.compose.material3.IconButton(onClick = { PlayerRuntime.player.value?.seekToPreviousMediaItem() }) {
             Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_prev), contentDescription = "Предыдущее", tint = ink)
         }
+        // Over video the button is white. Its icon used the theme's onAccent, which is
+        // white in the light theme: ▶ and ❚❚ were invisible. Pick the icon colour
+        // against the real button colour instead.
+        val (buttonArgb, iconArgb) = PlayButtonStyle.colors(light, colors.accent.toArgb(), colors.onAccent.toArgb())
+        val buttonColor = Color(buttonArgb)
+        val iconColor = Color(iconArgb)
         Box(
             Modifier
                 .padding(horizontal = 12.dp)
                 .size(72.dp)
                 .clip(CircleShape)
-                .background(if (light) Color.White else colors.accent)
+                .background(buttonColor)
                 .clickable { PlayerRuntime.toggle() },
             contentAlignment = Alignment.Center,
         ) {
             if (face.showPause) {
-                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_pause), contentDescription = "Пауза", tint = colors.onAccent, modifier = Modifier.size(32.dp))
+                Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_pause), contentDescription = "Пауза", tint = iconColor, modifier = Modifier.size(32.dp))
             } else {
-                Icon(Icons.Filled.PlayArrow, contentDescription = "Слушать", tint = colors.onAccent, modifier = Modifier.size(36.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Слушать", tint = iconColor, modifier = Modifier.size(36.dp))
             }
         }
         androidx.compose.material3.IconButton(onClick = { PlayerRuntime.player.value?.seekToNextMediaItem() }) {
@@ -354,6 +369,7 @@ private fun Transport(face: PlayerFace, light: Boolean) {
 private fun OptionRow(face: PlayerFace) {
     val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LibraryControls(light = false)
         ScrollChips {
             speeds.forEach { speed ->
                 val label = if (speed == 1f) "1×" else "${speed}×".replace(".0×", "×")
@@ -424,7 +440,7 @@ private fun Queue(face: PlayerFace) {
 }
 
 @Composable
-private fun ScrollChips(content: @Composable () -> Unit) {
+internal fun ScrollChips(content: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -433,7 +449,7 @@ private fun ScrollChips(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     val colors = LocalTropaColors.current
     Text(
         label,

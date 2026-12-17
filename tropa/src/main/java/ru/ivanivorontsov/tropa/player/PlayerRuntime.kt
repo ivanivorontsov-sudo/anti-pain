@@ -76,6 +76,13 @@ object PlayerRuntime {
     private val _leaveMode = MutableStateFlow(LeaveMode.DEFAULT)
     val leaveMode: StateFlow<LeaveMode> = _leaveMode
     private var leaveModeLoaded = false
+    private val _folder = MutableStateFlow<String?>(null)
+    /** Folder chosen in the player; remembered between launches. */
+    val folder: StateFlow<String?> = _folder
+    private val _sort = MutableStateFlow(QueueSort.DEFAULT)
+    /** Queue order chosen in the player; remembered between launches. */
+    val sort: StateFlow<QueueSort> = _sort
+    private var resortJob: Job? = null
 
     val presets = listOf(
         EqPreset("flat", "Ровно", listOf(0f, 0f, 0f, 0f, 0f)),
@@ -93,6 +100,78 @@ object PlayerRuntime {
             _leaveMode.value = LeaveMode.from(
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(PlaybackPolicy.PREF_LEAVE_MODE, null),
             )
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            _folder.value = prefs.getString(PlayerLibrary.PREF_FOLDER, null)
+            _sort.value = QueueSort.decode(prefs.getString(PlayerLibrary.PREF_SORT, null))
+        }
+    }
+
+    // --- folder and order chosen in the player ---
+
+    private fun entryOf(file: File) = MediaEntry(file.absolutePath, file.name, file.length(), file.lastModified())
+
+    /** Sorts files by the saved player order. Touches the disk: call off the main thread. */
+    fun sortFiles(files: List<File>): List<File> =
+        PlayerLibrary.sort(files.map { entryOf(it) }, _sort.value).map { File(it.path) }
+
+    fun defaultFolder(): String = android.os.Environment.getExternalStorageDirectory().absolutePath
+
+    /** Saved folder if it still exists, else its nearest existing parent, else internal storage. */
+    fun startFolder(): String = PlayerLibrary.resolveFolder(_folder.value, defaultFolder()) { File(it).isDirectory }
+
+    /** Music and video files directly in [dir], in the saved order. Disk access: call off the main thread. */
+    fun mediaIn(dir: File): List<File> {
+        val children = try {
+            dir.listFiles()
+        } catch (_: SecurityException) {
+            null
+        } ?: return emptyList()
+        val media = children.filter { child ->
+            child.isFile && !child.name.startsWith(".") &&
+                ru.ivanivorontsov.tropa.ui.kindOf(child).let {
+                    it == ru.ivanivorontsov.tropa.ui.Kind.AUDIO || it == ru.ivanivorontsov.tropa.ui.Kind.VIDEO
+                }
+        }
+        return sortFiles(media)
+    }
+
+    fun rememberFolder(dir: File) {
+        _folder.value = dir.absolutePath
+        prefs()?.edit()?.putString(PlayerLibrary.PREF_FOLDER, dir.absolutePath)?.apply()
+    }
+
+    /** Changes the order, remembers it and rebuilds the queue without stopping the current track. */
+    fun setSort(sort: QueueSort) {
+        _sort.value = sort
+        prefs()?.edit()?.putString(PlayerLibrary.PREF_SORT, sort.encode())?.apply()
+        resort()
+    }
+
+    /** Plays the media of a folder picked in the player and remembers that folder. */
+    fun playFolder(context: Context, dir: File, files: List<File>) {
+        rememberFolder(dir)
+        play(context, files, 0)
+    }
+
+    fun resort() {
+        val current = _player.value ?: return
+        val runScope = scope ?: return
+        val ids = buildList { for (i in 0 until current.mediaItemCount) add(current.getMediaItemAt(i).mediaId) }
+        if (ids.size < 2) return
+        val order = _sort.value
+        resortJob?.cancel()
+        resortJob = runScope.launch {
+            val target = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                PlayerLibrary.sort(ids.map { entryOf(File(it)) }, order).map { it.path }
+            }
+            // The queue changed while the disk was read: a later call will redo it.
+            if (_player.value !== current || current.mediaItemCount != ids.size) return@launch
+            val now = buildList { for (i in 0 until current.mediaItemCount) add(current.getMediaItemAt(i).mediaId) }
+            if (now != ids) return@launch
+            // moveMediaItem keeps the playing item playing: no pause, no seek.
+            PlayerLibrary.planMoves(ids, target).forEach { (from, to) -> current.moveMediaItem(from, to) }
+            appContext?.let { persist(it, current) }
+            publish()
         }
     }
 
@@ -350,6 +429,9 @@ object PlayerRuntime {
         } else if (current.playWhenReady && current.playbackState != Player.STATE_IDLE) {
             current.pause()
         } else {
+            // After an error or a stop the player is IDLE: play() alone does nothing
+            // there, so the button never switched to ❚❚. Prepare it again first.
+            if (current.playbackState == Player.STATE_IDLE && current.mediaItemCount > 0) current.prepare()
             current.play()
         }
         publish()
@@ -412,7 +494,11 @@ object PlayerRuntime {
         val video = player.videoSize.width > 0 || (file != null && ru.ivanivorontsov.tropa.ui.kindOf(file) == ru.ivanivorontsov.tropa.ui.Kind.VIDEO)
         return PlayerFace(
             active = player.mediaItemCount > 0,
-            showPause = player.playWhenReady && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE,
+            showPause = PlayButtonStyle.showsPause(
+                playWhenReady = player.playWhenReady,
+                ended = player.playbackState == Player.STATE_ENDED,
+                idle = player.playbackState == Player.STATE_IDLE,
+            ),
             buffering = player.playbackState == Player.STATE_BUFFERING,
             positionMs = position,
             durationMs = duration,

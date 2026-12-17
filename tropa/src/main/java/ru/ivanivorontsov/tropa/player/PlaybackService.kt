@@ -124,7 +124,11 @@ class PlaybackService : MediaSessionService() {
     override fun onBind(intent: Intent?): IBinder? = super.onBind(intent)
 
     private fun restore(player: ExoPlayer) {
-        val saved = PlayerRuntime.savedQueue(this) ?: return
+        val saved = PlayerRuntime.savedQueue(this)
+        if (saved == null) {
+            restoreFolder(player)
+            return
+        }
         val items = saved.files.map { PlayerRuntime.mediaItem(it) }
         if (items.isEmpty()) return
         val index = saved.index.coerceIn(0, items.lastIndex)
@@ -132,6 +136,22 @@ class PlaybackService : MediaSessionService() {
         player.setPlaybackSpeed(saved.speed)
         player.repeatMode = saved.repeat
         player.shuffleModeEnabled = saved.shuffle
+        player.prepare()
+        player.playWhenReady = false
+        // Apply the remembered order; the current track and position stay.
+        PlayerRuntime.resort()
+    }
+
+    /** No saved queue: load the folder remembered in the player, paused, in the remembered order. */
+    private fun restoreFolder(player: ExoPlayer) {
+        if (PlayerRuntime.folder.value == null) return
+        val files = try {
+            PlayerRuntime.mediaIn(java.io.File(PlayerRuntime.startFolder()))
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (files.isEmpty()) return
+        player.setMediaItems(files.map { PlayerRuntime.mediaItem(it) }, 0, 0L)
         player.prepare()
         player.playWhenReady = false
     }

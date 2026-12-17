@@ -220,8 +220,10 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             // Listing a big folder on the main thread froze the UI (ANR) before playback started.
             val group = kotlinx.coroutines.withContext(Dispatchers.IO) {
-                ru.ivanivorontsov.tropa.ui.playableSiblings(file, hidden)
+                // The queue follows the order chosen in the player (date, name or size).
+                PlayerRuntime.sortFiles(ru.ivanivorontsov.tropa.ui.playableSiblings(file, hidden))
             }
+            file.parentFile?.let { PlayerRuntime.rememberFolder(it) }
             val index = group.indexOfFirst { it.absolutePath == file.absolutePath }.coerceAtLeast(0)
             PlayerRuntime.play(getApplication(), group, index)
         }

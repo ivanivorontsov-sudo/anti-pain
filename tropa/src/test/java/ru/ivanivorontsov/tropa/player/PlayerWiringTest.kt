@@ -77,6 +77,26 @@ class PlayerWiringTest {
     }
 
     @Test
+    fun folderAndSortAreRememberedAndRestored() {
+        val init = runtime.substringAfter("fun init(context: Context)").substringBefore("// --- folder and order")
+        assertTrue(init.contains("PlayerLibrary.PREF_FOLDER"))
+        assertTrue(init.contains("QueueSort.decode"))
+        assertTrue(runtime.contains("putString(PlayerLibrary.PREF_FOLDER"))
+        assertTrue(runtime.contains("putString(PlayerLibrary.PREF_SORT, sort.encode())"))
+        assertTrue(service.contains("restoreFolder(player)"))
+        assertTrue(service.contains("PlayerRuntime.resort()"))
+        // Re-sorting moves items instead of replacing the queue, so the track keeps playing.
+        assertTrue(runtime.contains("current.moveMediaItem(from, to)"))
+    }
+
+    @Test
+    fun playButtonUsesContrastColoursAndRecoversFromIdle() {
+        assertTrue(screen.contains("PlayButtonStyle.colors("))
+        assertFalse(screen.contains("tint = colors.onAccent"))
+        assertTrue(runtime.contains("current.playbackState == Player.STATE_IDLE && current.mediaItemCount > 0) current.prepare()"))
+    }
+
+    @Test
     fun videoDecoderFollowsVisibility() {
         assertTrue(activity.contains("override fun onStop()"))
         assertTrue(activity.contains("override fun onStart()"))
