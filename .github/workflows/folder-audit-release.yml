@@ -1,0 +1,65 @@
+name: Folder Audit tests and release
+
+on:
+  push:
+    branches:
+      - "publish-folder-audit/**"
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Compile Python sources
+        run: python -m py_compile tools/folder-audit/folder_audit.py tools/folder-audit/folder_audit_gui.py
+
+      - name: Run tests
+        working-directory: tools/folder-audit
+        run: python -m unittest discover -s tests -v
+
+      - name: Build portable source package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/folder-audit-1.1.0
+          cp tools/folder-audit/folder_audit.py dist/folder-audit-1.1.0/
+          cp tools/folder-audit/folder_audit_gui.py dist/folder-audit-1.1.0/
+          cp tools/folder-audit/README.md dist/folder-audit-1.1.0/
+          cp tools/folder-audit/run_windows.cmd dist/folder-audit-1.1.0/
+          cp tools/folder-audit/run_unix.sh dist/folder-audit-1.1.0/
+          cp LICENSE dist/folder-audit-1.1.0/LICENSE
+          chmod +x dist/folder-audit-1.1.0/run_unix.sh
+          cd dist
+          zip -qr Folder-Audit-1.1.0-portable.zip folder-audit-1.1.0
+          sha256sum Folder-Audit-1.1.0-portable.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: folder-audit-v1.1.0
+          name: Folder Audit 1.1.0
+          target_commitish: \${{ github.sha }}
+          body: |
+            Folder Audit 1.1.0 — офлайн-проверка целостности папок.
+
+            - Добавлен графический интерфейс на Tkinter.
+            - Усилена проверка структуры JSON-манифеста и относительных путей.
+            - Добавлены тесты на некорректные и небезопасные манифесты.
+            - Переносимый ZIP-пакет не требует сторонних Python-зависимостей.
+            - Требуется Python 3.10+; для GUI нужен Tkinter.
+          files: |
+            dist/Folder-Audit-1.1.0-portable.zip
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true
+          generate_release_notes: false
