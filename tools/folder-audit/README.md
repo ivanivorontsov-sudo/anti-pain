@@ -1,27 +1,58 @@
-# Folder Audit
+# Folder Audit 1.1.0
 
-Offline command-line utility for creating and checking SHA-256 snapshots of directory trees. It detects added, changed, and missing regular files without deleting or modifying scanned content.
+Лёгкая офлайн-утилита для проверки целостности папок и резервных копий по SHA-256. Есть графический интерфейс и командная строка. Файлы не загружаются в сеть, не изменяются и не удаляются.
 
-## Requirements
+## Возможности
 
-Python 3.10 or newer. Standard library only. No network access, account, telemetry, or third-party package is used.
+- Создание переносимого JSON-снимка дерева файлов.
+- Проверка копии папки позже или на другом компьютере.
+- Отчёт о совпадающих, новых, изменённых и отсутствующих файлах.
+- Графический интерфейс на Tkinter и CLI для сценариев/CI.
+- Потоковое чтение по 1 МиБ, без загрузки целого файла в память.
+- Символические ссылки пропускаются; обход ссылок на каталоги выключен.
+- Проверка структуры манифеста перед использованием.
+- Никаких аккаунтов, сети, телеметрии и сторонних Python-пакетов.
 
-## Usage
+## Требования
 
-```sh
+Python 3.10 или новее. Для GUI нужен Python с Tkinter (обычно включён в установщик Python для Windows). Приложение не требует установки пакетов.
+
+## Запуск с графическим интерфейсом
+
+Windows: дважды щёлкни файл run_windows.cmd.
+
+Linux/macOS: запусти ./run_unix.sh.
+
+Либо вручную:
+
+\`\`\`sh
+python folder_audit_gui.py
+\`\`\`
+
+## Командная строка
+
+\`\`\`sh
 python folder_audit.py snapshot ./important-data ./important-data.snapshot.json
-python folder_audit.py verify ./important-data ./important-data.snapshot.json
-python folder_audit.py verify ./important-data ./important-data.snapshot.json --json
-```
+python folder_audit.py verify ./backup-copy ./important-data.snapshot.json
+python folder_audit.py verify ./backup-copy ./important-data.snapshot.json --json
+python folder_audit.py --version
+\`\`\`
 
-Exit codes: `0` verified/no differences, `1` differences found, `2` invalid input or I/O error. Store the manifest outside the scanned directory. Keep a copy of the manifest somewhere independent of the data being checked; a snapshot stored only beside the data cannot protect against loss of both.
+Код завершения: 0 — совпадение, 1 — обнаружены отличия, 2 — ошибка ввода/чтения/манифеста.
 
-Symlinks are skipped (including directory symlinks); only regular files are included. Empty directories are not represented. SHA-256 verifies file contents, not authenticity of the manifest: protect the manifest separately if tamper resistance is required. Verification reads every included file and may take time on large or slow drives.
+## Безопасность и ограничения
 
-## Tests
+- Снимок должен храниться вне проверяемой папки. Для защиты от потери носителя храни дополнительную копию снимка отдельно.
+- SHA-256 проверяет содержимое файлов, но не подлинность самого JSON-манифеста. Если возможна подмена манифеста, храни его в доверенном месте.
+- Учитываются обычные файлы; пустые каталоги, метаданные, права доступа и символические ссылки не входят в снимок.
+- Если файл меняется во время чтения, создание снимка прерывается с ошибкой.
+- Проверка читает все файлы и может занять время на больших или медленных дисках.
+- Утилита не восстанавливает и не исправляет файлы — только показывает отличия.
 
-```sh
+## Тесты
+
+\`\`\`sh
 python -m unittest discover -s tests -v
-```
+\`\`\`
 
-Licensed under GNU Affero General Public License v3.0; see the repository root `LICENSE`.
+Лицензия — GNU AGPL-3.0, см. корневой файл LICENSE.
