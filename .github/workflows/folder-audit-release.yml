@@ -1,15 +1,16 @@
 name: Folder Audit tests and release
 
 on:
-  push:
-    branches:
-      - "publish-folder-audit/**"
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [main]
 
 permissions:
   contents: write
 
 jobs:
   test-and-package:
+    if: github.event_name != 'pull_request' || github.event.action != 'closed' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -44,12 +45,13 @@ jobs:
           sha256sum Folder-Audit-1.1.0-portable.zip > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Publish GitHub Release
+      - name: Publish GitHub Release after merge
+        if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
         uses: softprops/action-gh-release@v3
         with:
           tag_name: folder-audit-v1.1.0
           name: Folder Audit 1.1.0
-          target_commitish: \${{ github.sha }}
+          target_commitish: \${{ github.event.pull_request.merge_commit_sha }}
           body: |
             Folder Audit 1.1.0 — офлайн-проверка целостности папок.
 
