@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """Create and verify portable SHA-256 snapshots of local directory trees."""
 from __future__ import annotations
-import argparse, hashlib, json, os, sys, tempfile
-from pathlib import Path
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Any
 
+APP_VERSION = "1.1.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
 
 def digest(path: Path) -> str:
     h = hashlib.sha256()
@@ -16,11 +25,12 @@ def digest(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+
 def inventory(root: Path) -> dict[str, dict[str, Any]]:
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError(f"Not a directory: {root}")
-    result = {}
+    result: dict[str, dict[str, Any]] = {}
     for current, dirs, files in os.walk(root, followlinks=False):
         base = Path(current)
         dirs[:] = sorted(d for d in dirs if not (base / d).is_symlink())
@@ -28,14 +38,49 @@ def inventory(root: Path) -> dict[str, dict[str, Any]]:
             path = base / name
             if path.is_symlink() or not path.is_file():
                 continue
-            stat = path.stat()
-            result[path.relative_to(root).as_posix()] = {"size": stat.st_size, "sha256": digest(path)}
+            before = path.stat()
+            file_hash = digest(path)
+            after = path.stat()
+            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+                raise OSError(f"File changed while being read: {path}")
+            result[path.relative_to(root).as_posix()] = {"size": after.st_size, "sha256": file_hash}
     return dict(sorted(result.items()))
+
+
+def _is_within(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _validate_manifest(data: Any) -> dict[str, dict[str, Any]]:
+    if not isinstance(data, dict):
+        raise ValueError("Invalid manifest: top level must be an object")
+    if data.get("format") != FORMAT or data.get("version") != VERSION:
+        raise ValueError("Unsupported or invalid manifest")
+    entries = data.get("files")
+    if not isinstance(entries, dict):
+        raise ValueError("Invalid manifest: files must be an object")
+    validated: dict[str, dict[str, Any]] = {}
+    for name, metadata in entries.items():
+        if not isinstance(name, str) or not name or "\x00" in name or "\\" in name:
+            raise ValueError("Invalid manifest path")
+        relative = PurePosixPath(name)
+        if relative.is_absolute() or relative.as_posix() != name or any(part in ("", ".", "..") for part in relative.parts):
+            raise ValueError("Invalid manifest path")
+        if not isinstance(metadata, dict) or set(metadata) != {"size", "sha256"}:
+            raise ValueError(f"Invalid metadata for: {name}")
+        size, checksum = metadata["size"], metadata["sha256"]
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            raise ValueError(f"Invalid size for: {name}")
+        if not isinstance(checksum, str) or not _DIGEST.fullmatch(checksum):
+            raise ValueError(f"Invalid SHA-256 for: {name}")
+        validated[name] = {"size": size, "sha256": checksum}
+    return validated
+
 
 def write_snapshot(folder: Path, output: Path) -> dict[str, Any]:
     root = folder.resolve(strict=True)
     out = output.expanduser().resolve()
-    if out == root or root in out.parents:
+    if _is_within(out, root):
         raise ValueError("Manifest must be stored outside the folder being scanned")
     data = {"format": FORMAT, "version": VERSION, "files": inventory(root)}
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -43,38 +88,53 @@ def write_snapshot(folder: Path, output: Path) -> dict[str, Any]:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             json.dump(data, stream, ensure_ascii=False, indent=2, sort_keys=True)
-            stream.write("\n"); stream.flush(); os.fsync(stream.fileno())
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temp_name, out)
     except Exception:
-        try: os.unlink(temp_name)
-        except OSError: pass
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
         raise
     return data
 
+
 def verify(folder: Path, manifest: Path) -> dict[str, Any]:
     root = folder.resolve(strict=True)
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    if data.get("format") != FORMAT or data.get("version") != VERSION or not isinstance(data.get("files"), dict):
-        raise ValueError("Unsupported or invalid manifest")
-    expected, actual = data["files"], inventory(root)
+    manifest_path = manifest.expanduser().resolve(strict=True)
+    if _is_within(manifest_path, root):
+        raise ValueError("Manifest must be stored outside the folder being scanned")
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    expected = _validate_manifest(data)
+    actual = inventory(root)
     rows = []
     for name in sorted(expected.keys() | actual.keys()):
-        if name not in actual: status = "MISSING"
-        elif name not in expected: status = "NEW"
-        elif expected[name] != actual[name]: status = "CHANGED"
-        else: status = "OK"
+        if name not in actual:
+            status = "MISSING"
+        elif name not in expected:
+            status = "NEW"
+        elif expected[name] != actual[name]:
+            status = "CHANGED"
+        else:
+            status = "OK"
         rows.append({"path": name, "status": status, "expected": expected.get(name), "actual": actual.get(name)})
     counts = {key: sum(row["status"] == key for row in rows) for key in ("OK", "NEW", "CHANGED", "MISSING")}
-    return {"root": str(root), "manifest": str(manifest.resolve()), "counts": counts,
+    return {"root": str(root), "manifest": str(manifest_path), "counts": counts,
             "ok": counts["NEW"] == counts["CHANGED"] == counts["MISSING"] == 0, "files": rows}
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline SHA-256 folder snapshots and verification")
+    parser.add_argument("--version", action="version", version=f"Folder Audit {APP_VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
     snap = sub.add_parser("snapshot", help="Create a JSON snapshot")
-    snap.add_argument("folder", type=Path); snap.add_argument("manifest", type=Path)
+    snap.add_argument("folder", type=Path)
+    snap.add_argument("manifest", type=Path)
     check = sub.add_parser("verify", help="Compare a folder with a snapshot")
-    check.add_argument("folder", type=Path); check.add_argument("manifest", type=Path)
+    check.add_argument("folder", type=Path)
+    check.add_argument("manifest", type=Path)
     check.add_argument("--json", action="store_true", help="Print machine-readable report")
     args = parser.parse_args(argv)
     try:
@@ -83,10 +143,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Snapshot saved: {args.manifest} ({len(data['files'])} files)")
             return 0
         report = verify(args.folder, args.manifest)
-        if args.json: print(json.dumps(report, ensure_ascii=False, indent=2))
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             for row in report["files"]:
-                if row["status"] != "OK": print(f"{row['status']:7} {row['path']}")
+                if row["status"] != "OK":
+                    print(f"{row['status']:7} {row['path']}")
             c = report["counts"]
             print(f"OK {c['OK']} | NEW {c['NEW']} | CHANGED {c['CHANGED']} | MISSING {c['MISSING']}")
             print("VERIFIED" if report["ok"] else "DIFFERENCES FOUND")
@@ -94,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
