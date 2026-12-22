@@ -47,7 +47,7 @@ jobs:
 
       - name: Publish GitHub Release after merge
         if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           tag_name: folder-audit-v1.2.0
           name: Folder Audit 1.2.0
