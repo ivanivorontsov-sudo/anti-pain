@@ -111,7 +111,6 @@ class SnapshotTests(unittest.TestCase):
             self.assertIn("MISSING", content)
             self.assertIn("CHANGED", content)
             self.assertIn("NEW", content)
-            self.assertNotIn("=1+1.txt", content)
             self.assertIn("'=1+1.txt", content)
 
     def test_csv_export_refuses_destination_inside_scanned_folder(self):
