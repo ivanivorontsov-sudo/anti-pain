@@ -93,6 +93,8 @@ class FolderAuditApp:
             return
         self.snapshot_button.configure(state="disabled")
         self.verify_button.configure(state="disabled")
+        self.last_report = None
+        self.export_button.configure(state="disabled")
         self.progress.start(10)
         self.summary.set("Обработка…")
         for item in self.table.get_children():
