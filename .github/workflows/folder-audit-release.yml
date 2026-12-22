@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/folder-audit-1.1.0
+          mkdir -p dist/folder-audit-1.2.0
           cp tools/folder-audit/folder_audit.py dist/folder-audit-1.1.0/
           cp tools/folder-audit/folder_audit_gui.py dist/folder-audit-1.1.0/
           cp tools/folder-audit/README.md dist/folder-audit-1.1.0/
@@ -41,7 +41,7 @@ jobs:
           cp LICENSE dist/folder-audit-1.1.0/LICENSE
           chmod +x dist/folder-audit-1.1.0/run_unix.sh
           cd dist
-          zip -qr Folder-Audit-1.1.0-portable.zip folder-audit-1.1.0
+          zip -qr Folder-Audit-1.2.0-portable.zip folder-audit-1.1.0
           sha256sum Folder-Audit-1.1.0-portable.zip > SHA256SUMS
           cat SHA256SUMS
 
@@ -50,7 +50,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: folder-audit-v1.1.0
-          name: Folder Audit 1.1.0
+          name: Folder Audit 1.2.0
           target_commitish: ${{ github.event.pull_request.merge_commit_sha }}
           body: |
             Folder Audit 1.1.0 — офлайн-проверка целостности папок.
@@ -58,6 +58,8 @@ jobs:
             - Добавлен графический интерфейс на Tkinter.
             - Усилена проверка структуры JSON-манифеста и относительных путей.
             - Добавлены тесты на некорректные и небезопасные манифесты.
+            - Добавлен CSV-экспорт из графического интерфейса и CLI.
+            - Формульные значения в CSV нейтрализуются, отчёт сохраняется атомарно вне проверяемой папки.
             - Переносимый ZIP-пакет не требует сторонних Python-зависимостей.
             - Требуется Python 3.10+; для GUI нужен Tkinter.
           files: |
