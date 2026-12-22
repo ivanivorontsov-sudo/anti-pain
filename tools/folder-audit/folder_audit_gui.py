@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from folder_audit import APP_VERSION, verify, write_snapshot
+from folder_audit import APP_VERSION, verify, write_csv_report, write_snapshot
 
 
 class FolderAuditApp:
@@ -18,6 +18,7 @@ class FolderAuditApp:
         self.root.geometry("920x590")
         self.root.minsize(680, 420)
         self.results: queue.Queue[tuple[str, object]] = queue.Queue()
+        self.last_report: dict[str, object] | None = None
 
         outer = ttk.Frame(root, padding=16)
         outer.pack(fill="both", expand=True)
@@ -48,6 +49,8 @@ class FolderAuditApp:
         self.snapshot_button.pack(side="left")
         self.verify_button = ttk.Button(actions, text="Проверить папку", command=self.verify_folder)
         self.verify_button.pack(side="left", padx=(8, 0))
+        self.export_button = ttk.Button(actions, text="Экспорт CSV…", command=self.export_csv, state="disabled")
+        self.export_button.pack(side="left", padx=(8, 0))
         self.progress = ttk.Progressbar(actions, mode="indeterminate")
         self.progress.pack(side="left", fill="x", expand=True, padx=(14, 0))
 
@@ -124,6 +127,23 @@ class FolderAuditApp:
     def verify_folder(self) -> None:
         self.start("verify")
 
+    def export_csv(self) -> None:
+        if self.last_report is None:
+            return
+        value = filedialog.asksaveasfilename(
+            title="Сохранить отчёт CSV",
+            defaultextension=".csv",
+            initialfile="folder-audit-report.csv",
+            filetypes=(("CSV", "*.csv"), ("Все файлы", "*.*")),
+        )
+        if not value:
+            return
+        try:
+            saved = write_csv_report(self.last_report, Path(value))
+            messagebox.showinfo("Экспорт завершён", f"Отчёт сохранён: {saved}")
+        except Exception as error:
+            messagebox.showerror("Ошибка экспорта", str(error))
+
     def poll_results(self) -> None:
         try:
             kind, payload = self.results.get_nowait()
@@ -138,10 +158,14 @@ class FolderAuditApp:
             self.summary.set("Проверка не выполнена.")
             messagebox.showerror("Ошибка", str(payload))
         elif kind == "snapshot":
+            self.last_report = None
+            self.export_button.configure(state="disabled")
             self.summary.set(f"Снимок сохранён. Файлов: {payload}.")
             messagebox.showinfo("Готово", f"Снимок сохранён. Файлов: {payload}.")
         else:
             report = payload
+            self.last_report = report
+            self.export_button.configure(state="normal")
             counts = report["counts"]
             self.summary.set(
                 f"OK: {counts['OK']}   Новые: {counts['NEW']}   "
