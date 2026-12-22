@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from folder_audit import verify, write_snapshot
+from folder_audit import verify, write_csv_report, write_snapshot
 
 
 class SnapshotTests(unittest.TestCase):
@@ -89,6 +89,41 @@ class SnapshotTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 verify(folder, manifest)
+
+
+    def test_csv_export_contains_all_statuses_and_is_excel_safe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "data"
+            folder.mkdir()
+            (folder / "=1+1.txt").write_text("original", encoding="utf-8")
+            (folder / "changed.txt").write_text("old", encoding="utf-8")
+            manifest = base / "snapshot.json"
+            write_snapshot(folder, manifest)
+            (folder / "changed.txt").write_text("new", encoding="utf-8")
+            (folder / "new.txt").write_text("added", encoding="utf-8")
+            (folder / "=1+1.txt").unlink()
+            report = verify(folder, manifest)
+            output = base / "report.csv"
+            self.assertEqual(write_csv_report(report, output), output.resolve())
+            content = output.read_text(encoding="utf-8-sig")
+            self.assertIn("path,status,expected_size,expected_sha256,actual_size,actual_sha256", content)
+            self.assertIn("MISSING", content)
+            self.assertIn("CHANGED", content)
+            self.assertIn("NEW", content)
+            self.assertNotIn("=1+1.txt", content)
+            self.assertIn("'=1+1.txt", content)
+
+    def test_csv_export_refuses_destination_inside_scanned_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "data"
+            folder.mkdir()
+            manifest = base / "snapshot.json"
+            write_snapshot(folder, manifest)
+            report = verify(folder, manifest)
+            with self.assertRaises(ValueError):
+                write_csv_report(report, folder / "report.csv")
 
 
 if __name__ == "__main__":
