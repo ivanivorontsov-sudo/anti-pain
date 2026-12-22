@@ -2,6 +2,7 @@
 """Create and verify portable SHA-256 snapshots of local directory trees."""
 from __future__ import annotations
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -11,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
@@ -125,6 +126,46 @@ def verify(folder: Path, manifest: Path) -> dict[str, Any]:
             "ok": counts["NEW"] == counts["CHANGED"] == counts["MISSING"] == 0, "files": rows}
 
 
+
+def _csv_safe(value: Any) -> str:
+    """Prevent spreadsheet formula execution when opening exported reports."""
+    text = "" if value is None else str(value)
+    if text.startswith(("\t", "\r")) or text.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
+        return "'" + text
+    return text
+
+
+def write_csv_report(report: dict[str, Any], output: Path) -> Path:
+    """Export a verification report atomically without writing into the scanned tree."""
+    root = Path(report["root"]).resolve(strict=True)
+    out = output.expanduser().resolve()
+    if _is_within(out, root):
+        raise ValueError("CSV report must be stored outside the folder being scanned")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp", dir=out.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("path", "status", "expected_size", "expected_sha256", "actual_size", "actual_sha256"))
+            for row in report["files"]:
+                expected = row.get("expected") or {}
+                actual = row.get("actual") or {}
+                writer.writerow(tuple(_csv_safe(value) for value in (
+                    row["path"], row["status"], expected.get("size"), expected.get("sha256"),
+                    actual.get("size"), actual.get("sha256"),
+                )))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, out)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline SHA-256 folder snapshots and verification")
     parser.add_argument("--version", action="version", version=f"Folder Audit {APP_VERSION}")
@@ -136,6 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("folder", type=Path)
     check.add_argument("manifest", type=Path)
     check.add_argument("--json", action="store_true", help="Print machine-readable report")
+    check.add_argument("--csv", type=Path, metavar="FILE", help="Export the verification report as CSV")
     args = parser.parse_args(argv)
     try:
         if args.command == "snapshot":
@@ -143,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Snapshot saved: {args.manifest} ({len(data['files'])} files)")
             return 0
         report = verify(args.folder, args.manifest)
+        if args.csv:
+            write_csv_report(report, args.csv)
+            print(f"CSV report saved: {args.csv}")
         if args.json:
             print(json.dumps(report, ensure_ascii=False, indent=2))
         else:

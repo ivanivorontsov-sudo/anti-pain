@@ -32,36 +32,38 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/folder-audit-1.1.0
-          cp tools/folder-audit/folder_audit.py dist/folder-audit-1.1.0/
-          cp tools/folder-audit/folder_audit_gui.py dist/folder-audit-1.1.0/
-          cp tools/folder-audit/README.md dist/folder-audit-1.1.0/
-          cp tools/folder-audit/run_windows.cmd dist/folder-audit-1.1.0/
-          cp tools/folder-audit/run_unix.sh dist/folder-audit-1.1.0/
-          cp LICENSE dist/folder-audit-1.1.0/LICENSE
-          chmod +x dist/folder-audit-1.1.0/run_unix.sh
+          mkdir -p dist/folder-audit-1.2.0
+          cp tools/folder-audit/folder_audit.py dist/folder-audit-1.2.0/
+          cp tools/folder-audit/folder_audit_gui.py dist/folder-audit-1.2.0/
+          cp tools/folder-audit/README.md dist/folder-audit-1.2.0/
+          cp tools/folder-audit/run_windows.cmd dist/folder-audit-1.2.0/
+          cp tools/folder-audit/run_unix.sh dist/folder-audit-1.2.0/
+          cp LICENSE dist/folder-audit-1.2.0/LICENSE
+          chmod +x dist/folder-audit-1.2.0/run_unix.sh
           cd dist
-          zip -qr Folder-Audit-1.1.0-portable.zip folder-audit-1.1.0
-          sha256sum Folder-Audit-1.1.0-portable.zip > SHA256SUMS
+          zip -qr Folder-Audit-1.2.0-portable.zip folder-audit-1.2.0
+          sha256sum Folder-Audit-1.2.0-portable.zip > SHA256SUMS
           cat SHA256SUMS
 
       - name: Publish GitHub Release after merge
         if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          tag_name: folder-audit-v1.1.0
-          name: Folder Audit 1.1.0
+          tag_name: folder-audit-v1.2.0
+          name: Folder Audit 1.2.0
           target_commitish: ${{ github.event.pull_request.merge_commit_sha }}
           body: |
-            Folder Audit 1.1.0 — офлайн-проверка целостности папок.
+            Folder Audit 1.2.0 — офлайн-проверка целостности папок.
 
             - Добавлен графический интерфейс на Tkinter.
             - Усилена проверка структуры JSON-манифеста и относительных путей.
             - Добавлены тесты на некорректные и небезопасные манифесты.
+            - Добавлен CSV-экспорт из графического интерфейса и CLI.
+            - Формульные значения в CSV нейтрализуются, отчёт сохраняется атомарно вне проверяемой папки.
             - Переносимый ZIP-пакет не требует сторонних Python-зависимостей.
             - Требуется Python 3.10+; для GUI нужен Tkinter.
           files: |
-            dist/Folder-Audit-1.1.0-portable.zip
+            dist/Folder-Audit-1.2.0-portable.zip
             dist/SHA256SUMS
           fail_on_unmatched_files: true
           generate_release_notes: false
