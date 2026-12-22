@@ -130,7 +130,7 @@ def verify(folder: Path, manifest: Path) -> dict[str, Any]:
 def _csv_safe(value: Any) -> str:
     """Prevent spreadsheet formula execution when opening exported reports."""
     text = "" if value is None else str(value)
-    if text.startswith(("=", "+", "-", "@", "\t", "\r")):
+    if text.startswith(("\t", "\r")) or text.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
         return "'" + text
     return text
 
