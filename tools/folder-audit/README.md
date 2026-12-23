@@ -1,4 +1,4 @@
-# Folder Audit 1.2.0
+# Folder Audit 1.3.0
 
 Лёгкая офлайн-утилита для проверки целостности папок и резервных копий по SHA-256. Есть графический интерфейс и командная строка. Файлы не загружаются в сеть, не изменяются и не удаляются.
 
@@ -6,6 +6,7 @@
 
 - Создание переносимого JSON-снимка дерева файлов.
 - Проверка копии папки позже или на другом компьютере.
+- Сравнение двух JSON-снимков с разных дисков или компьютеров без повторного чтения исходных папок.
 - Отчёт о совпадающих, новых, изменённых и отсутствующих файлах.
 - Графический интерфейс на Tkinter и CLI для сценариев/CI.
 - Потоковое чтение по 1 МиБ, без загрузки целого файла в память.
@@ -38,8 +39,12 @@ python folder_audit.py snapshot ./important-data ./important-data.snapshot.json
 python folder_audit.py verify ./backup-copy ./important-data.snapshot.json
 python folder_audit.py verify ./backup-copy ./important-data.snapshot.json --json
 python folder_audit.py verify ./backup-copy ./important-data.snapshot.json --csv ./report.csv
+python folder_audit.py compare ./disk-a.snapshot.json ./disk-b.snapshot.json
+python folder_audit.py compare ./disk-a.snapshot.json ./disk-b.snapshot.json --json
 python folder_audit.py --version
 \`\`\`
+
+Для `compare` статусы: `SAME`, `CHANGED`, `ONLY_FIRST`, `ONLY_SECOND`. Команда читает только два манифеста и не обращается к исходным папкам или дискам.
 
 Код завершения: 0 — совпадение, 1 — обнаружены отличия, 2 — ошибка ввода/чтения/манифеста.
 
