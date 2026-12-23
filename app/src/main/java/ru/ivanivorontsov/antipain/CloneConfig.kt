@@ -20,7 +20,7 @@ data class CloneConfig(
     /**
      * Patch hardcoded provider authorities, content:// URIs, custom permissions,
      * and account authenticator types in DEX string pools, and extract native
-     * libraries so complex apps (e.g. Facebook) coexist cleanly with the original.
+     * libraries so complex apps (large social apps) coexist cleanly with the original.
      */
     val compatMode: Boolean = true,
 )

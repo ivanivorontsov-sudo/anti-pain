@@ -285,7 +285,7 @@ class CloneEngine(private val context: Context) {
         ).build()
         // Android 7.0+ (API 24+) verifies V2/V3 directly and ignores V1 JAR
         // manifests. Skipping V1 when minSdk >= 24 avoids generating 10+ MB
-        // META-INF/MANIFEST.MF files across 40,000+ entries on apps like Facebook.
+        // META-INF/MANIFEST.MF files across 40,000+ entries on very large apps.
         val enableV1 = manifestMinSdk == null || manifestMinSdk < 24
         ApkSigner.Builder(listOf(signerConfig))
             .setInputApk(unsignedFile)

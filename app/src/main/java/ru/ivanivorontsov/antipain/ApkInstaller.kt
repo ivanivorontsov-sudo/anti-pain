@@ -34,7 +34,7 @@ import java.lang.reflect.InvocationTargetException
  * [HistoryActivity].
  *
  * Enforces single-flight session staging with an instant progress dialog so
- * large multi-hundred-MB APKs (e.g. Facebook ~540 MB) show immediate feedback
+ * large multi-hundred-MB APKs (some ~540 MB) show immediate feedback
  * and never stack concurrent system install dialogs.
  */
 class ApkInstaller(

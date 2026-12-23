@@ -12,7 +12,7 @@ import java.util.zip.Adler32
  * Why binary in-place instead of `com.reandroid.dex.model.DexFile`:
  * Full AST parsing of a single 10 MB 65k-method DEX allocates millions of
  * instruction objects, taking 15–40s per DEX shard and causing severe GC
- * stalls or OutOfMemoryError on multi-DEX apps like Facebook (20+ DEX files).
+ * stalls or OutOfMemoryError on multi-DEX very large apps (20+ DEX files).
  *
  * By keeping vendor replacement identifiers exact-byte-length ASCII, we binary-
  * search `string_ids` (`O(log N)`, ~16 comparisons per rule) directly in the

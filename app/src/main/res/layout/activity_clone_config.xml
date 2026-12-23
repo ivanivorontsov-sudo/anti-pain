@@ -180,7 +180,7 @@
                     android:layout_marginTop="6dp"
                     android:textColor="@color/accent_white"
                     android:visibility="gone"
-                    tools:text="Otomatis membuat 3 salinan: Facebook (Clone 1) s/d Facebook (Clone 3)"
+                    tools:text="Otomatis membuat 3 salinan: Telegram (Clone 1) s/d Telegram (Clone 3)"
                     tools:visibility="visible" />
 
                 <TextView

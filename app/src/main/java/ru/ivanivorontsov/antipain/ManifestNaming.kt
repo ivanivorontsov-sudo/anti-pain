@@ -27,8 +27,8 @@ internal object ManifestNaming {
      * Mutates a dotted vendor identifier (not starting with `oldPackage`) to an
      * identical-byte-length clone-unique identifier when its final segment has
      * at least 3 ASCII identifier characters (e.g.
-     * `com.facebook.auth.login` -> `com.facebook.auth.logc1`,
-     * `com.facebook.permission.prod.FB_APP_COMMUNICATION` -> `...FB_APP_COMMUNICATIC1`).
+     * `com.example.auth.login` -> `com.example.auth.logc1`,
+     * `com.example.permission.prod.APP_COMMUNICATION` -> `...APP_COMMUNICATIC1`).
      *
      * Keeping the exact ASCII byte length allows [DexPatcher] to patch all
      * matching literals across 20+ DEX shards in-place in ~10 ms without
