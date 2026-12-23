@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from folder_audit import verify, write_csv_report, write_snapshot
+from folder_audit import compare_manifests, verify, write_csv_report, write_snapshot
 
 
 class SnapshotTests(unittest.TestCase):
@@ -123,6 +123,44 @@ class SnapshotTests(unittest.TestCase):
             report = verify(folder, manifest)
             with self.assertRaises(ValueError):
                 write_csv_report(report, folder / "report.csv")
+
+
+    def test_compare_two_snapshots_without_source_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first.json"
+            second = base / "second.json"
+            first.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {
+                    "same.txt": {"size": 2, "sha256": "a" * 64},
+                    "changed.txt": {"size": 2, "sha256": "b" * 64},
+                    "removed.txt": {"size": 2, "sha256": "c" * 64},
+                },
+            }), encoding="utf-8")
+            second.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {
+                    "same.txt": {"size": 2, "sha256": "a" * 64},
+                    "changed.txt": {"size": 3, "sha256": "d" * 64},
+                    "added.txt": {"size": 2, "sha256": "e" * 64},
+                },
+            }), encoding="utf-8")
+            report = compare_manifests(first, second)
+            self.assertEqual(report["counts"], {
+                "SAME": 1, "CHANGED": 1, "ONLY_FIRST": 1, "ONLY_SECOND": 1,
+            })
+            self.assertFalse(report["ok"])
+
+    def test_compare_rejects_same_manifest_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "snapshot.json"
+            manifest.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1, "files": {},
+            }), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compare_manifests(manifest, manifest)
+
 
 
 if __name__ == "__main__":

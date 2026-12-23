@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
@@ -127,6 +127,38 @@ def verify(folder: Path, manifest: Path) -> dict[str, Any]:
 
 
 
+
+def compare_manifests(first_path: Path, second_path: Path) -> dict[str, Any]:
+    """Compare two portable snapshots without accessing either source folder."""
+    first_file = first_path.expanduser().resolve(strict=True)
+    second_file = second_path.expanduser().resolve(strict=True)
+    if first_file == second_file:
+        raise ValueError("Choose two different snapshot files")
+    first_data = _validate_manifest(json.loads(first_file.read_text(encoding="utf-8")))
+    second_data = _validate_manifest(json.loads(second_file.read_text(encoding="utf-8")))
+    rows = []
+    for name in sorted(first_data.keys() | second_data.keys()):
+        left, right = first_data.get(name), second_data.get(name)
+        if left is None:
+            status = "ONLY_SECOND"
+        elif right is None:
+            status = "ONLY_FIRST"
+        elif left == right:
+            status = "SAME"
+        else:
+            status = "CHANGED"
+        rows.append({"path": name, "status": status, "first": left, "second": right})
+    counts = {key: sum(row["status"] == key for row in rows)
+              for key in ("SAME", "CHANGED", "ONLY_FIRST", "ONLY_SECOND")}
+    return {
+        "first_manifest": str(first_file),
+        "second_manifest": str(second_file),
+        "counts": counts,
+        "ok": counts["CHANGED"] == counts["ONLY_FIRST"] == counts["ONLY_SECOND"] == 0,
+        "files": rows,
+    }
+
+
 def _csv_safe(value: Any) -> str:
     """Prevent spreadsheet formula execution when opening exported reports."""
     text = "" if value is None else str(value)
@@ -178,12 +210,28 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("manifest", type=Path)
     check.add_argument("--json", action="store_true", help="Print machine-readable report")
     check.add_argument("--csv", type=Path, metavar="FILE", help="Export the verification report as CSV")
+    compare = sub.add_parser("compare", help="Compare two snapshots without scanning source folders")
+    compare.add_argument("first", type=Path, help="First JSON snapshot")
+    compare.add_argument("second", type=Path, help="Second JSON snapshot")
+    compare.add_argument("--json", action="store_true", help="Print machine-readable report")
     args = parser.parse_args(argv)
     try:
         if args.command == "snapshot":
             data = write_snapshot(args.folder, args.manifest)
             print(f"Snapshot saved: {args.manifest} ({len(data['files'])} files)")
             return 0
+        if args.command == "compare":
+            report = compare_manifests(args.first, args.second)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                for row in report["files"]:
+                    if row["status"] != "SAME":
+                        print(f"{row['status']:11} {row['path']}")
+                c = report["counts"]
+                print(f"SAME {c['SAME']} | CHANGED {c['CHANGED']} | ONLY_FIRST {c['ONLY_FIRST']} | ONLY_SECOND {c['ONLY_SECOND']}")
+                print("SNAPSHOTS MATCH" if report["ok"] else "DIFFERENCES FOUND")
+            return 0 if report["ok"] else 1
         report = verify(args.folder, args.manifest)
         if args.csv:
             write_csv_report(report, args.csv)
