@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AntiPainClone"
 include(":app")
+include(":tropa")
