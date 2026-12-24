@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.4.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
@@ -129,32 +129,65 @@ def verify(folder: Path, manifest: Path) -> dict[str, Any]:
 
 
 def compare_manifests(first_path: Path, second_path: Path) -> dict[str, Any]:
-    """Compare two portable snapshots without accessing either source folder."""
+    """Compare snapshots and identify unambiguous content moves by SHA-256."""
     first_file = first_path.expanduser().resolve(strict=True)
     second_file = second_path.expanduser().resolve(strict=True)
     if first_file == second_file:
         raise ValueError("Choose two different snapshot files")
     first_data = _validate_manifest(json.loads(first_file.read_text(encoding="utf-8")))
     second_data = _validate_manifest(json.loads(second_file.read_text(encoding="utf-8")))
-    rows = []
+
+    # A move is reported only when a digest occurs exactly once among paths
+    # removed from the first snapshot and exactly once among paths added to
+    # the second. Ambiguous duplicate-content groups remain ordinary additions
+    # and removals; the tool never guesses which copy moved.
+    first_only = set(first_data) - set(second_data)
+    second_only = set(second_data) - set(first_data)
+    first_by_hash: dict[str, list[str]] = {}
+    second_by_hash: dict[str, list[str]] = {}
+    for name in first_only:
+        first_by_hash.setdefault(first_data[name]["sha256"], []).append(name)
+    for name in second_only:
+        second_by_hash.setdefault(second_data[name]["sha256"], []).append(name)
+
+    moved_rows = []
+    for checksum in first_by_hash.keys() & second_by_hash.keys():
+        old_paths, new_paths = first_by_hash[checksum], second_by_hash[checksum]
+        if len(old_paths) == 1 and len(new_paths) == 1:
+            old_name, new_name = old_paths[0], new_paths[0]
+            first_only.remove(old_name)
+            second_only.remove(new_name)
+            moved_rows.append({
+                "path": f"{old_name} -> {new_name}",
+                "status": "MOVED",
+                "first_path": old_name,
+                "second_path": new_name,
+                "first": first_data[old_name],
+                "second": second_data[new_name],
+            })
+
+    rows = list(moved_rows)
     for name in sorted(first_data.keys() | second_data.keys()):
         left, right = first_data.get(name), second_data.get(name)
-        if left is None:
-            status = "ONLY_SECOND"
-        elif right is None:
+        if name in first_only:
             status = "ONLY_FIRST"
-        elif left == right:
+        elif name in second_only:
+            status = "ONLY_SECOND"
+        elif left is not None and right is not None and left == right:
             status = "SAME"
-        else:
+        elif left is not None and right is not None:
             status = "CHANGED"
+        else:
+            continue
         rows.append({"path": name, "status": status, "first": left, "second": right})
+    rows.sort(key=lambda row: row["path"])
     counts = {key: sum(row["status"] == key for row in rows)
-              for key in ("SAME", "CHANGED", "ONLY_FIRST", "ONLY_SECOND")}
+              for key in ("SAME", "CHANGED", "MOVED", "ONLY_FIRST", "ONLY_SECOND")}
     return {
         "first_manifest": str(first_file),
         "second_manifest": str(second_file),
         "counts": counts,
-        "ok": counts["CHANGED"] == counts["ONLY_FIRST"] == counts["ONLY_SECOND"] == 0,
+        "ok": counts["CHANGED"] == counts["MOVED"] == counts["ONLY_FIRST"] == counts["ONLY_SECOND"] == 0,
         "files": rows,
     }
 
@@ -229,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
                     if row["status"] != "SAME":
                         print(f"{row['status']:11} {row['path']}")
                 c = report["counts"]
-                print(f"SAME {c['SAME']} | CHANGED {c['CHANGED']} | ONLY_FIRST {c['ONLY_FIRST']} | ONLY_SECOND {c['ONLY_SECOND']}")
+                print(f"SAME {c['SAME']} | CHANGED {c['CHANGED']} | MOVED {c['MOVED']} | ONLY_FIRST {c['ONLY_FIRST']} | ONLY_SECOND {c['ONLY_SECOND']}")
                 print("SNAPSHOTS MATCH" if report["ok"] else "DIFFERENCES FOUND")
             return 0 if report["ok"] else 1
         report = verify(args.folder, args.manifest)
