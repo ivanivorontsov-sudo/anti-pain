@@ -93,8 +93,25 @@ class FolderWatcher(context: Context) {
                 refresh()
             }
         }
+        // Safety net: some file systems and providers do not deliver every event,
+        // so the folder is also compared every few seconds while Тропа is on screen.
+        jobs += scope.launch {
+            while (true) {
+                delay(POLL_MS)
+                poll()
+            }
+        }
         // Coming back to Тропа: check right away.
         signal()
+    }
+
+    private suspend fun poll() {
+        val dir = PlayerRuntime.folder.value?.let { File(it) } ?: return
+        val sizes = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            PlayerRuntime.mediaIn(dir).associate { it.absolutePath to it.length() }
+        }
+        val before = lastSizes
+        if (before == null || before != sizes) signal()
     }
 
     fun stop() {
@@ -159,5 +176,6 @@ class FolderWatcher(context: Context) {
         const val DEBOUNCE_MS = 400L
         const val SETTLE_MS = 1_500L
         const val MAX_SETTLE_CHECKS = 40
+        const val POLL_MS = 3_000L
     }
 }
