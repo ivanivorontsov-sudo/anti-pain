@@ -162,6 +162,50 @@ class SnapshotTests(unittest.TestCase):
                 compare_manifests(manifest, manifest)
 
 
+    def test_compare_detects_unique_file_move_by_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first.json"
+            second = base / "second.json"
+            metadata = {"size": 5, "sha256": "a" * 64}
+            first.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {"old/location/report.txt": metadata},
+            }), encoding="utf-8")
+            second.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {"new/location/report.txt": metadata},
+            }), encoding="utf-8")
+            report = compare_manifests(first, second)
+            self.assertEqual(report["counts"], {
+                "SAME": 0, "CHANGED": 0, "MOVED": 1, "ONLY_FIRST": 0, "ONLY_SECOND": 0,
+            })
+            self.assertEqual(report["files"][0]["status"], "MOVED")
+            self.assertEqual(report["files"][0]["first_path"], "old/location/report.txt")
+            self.assertEqual(report["files"][0]["second_path"], "new/location/report.txt")
+            self.assertFalse(report["ok"])
+
+    def test_compare_does_not_guess_ambiguous_duplicate_moves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first.json"
+            second = base / "second.json"
+            metadata = {"size": 5, "sha256": "b" * 64}
+            first.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {"old/a.txt": metadata, "old/b.txt": metadata},
+            }), encoding="utf-8")
+            second.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {"new/a.txt": metadata},
+            }), encoding="utf-8")
+            report = compare_manifests(first, second)
+            self.assertEqual(report["counts"]["MOVED"], 0)
+            self.assertEqual(report["counts"]["ONLY_FIRST"], 2)
+            self.assertEqual(report["counts"]["ONLY_SECOND"], 1)
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
