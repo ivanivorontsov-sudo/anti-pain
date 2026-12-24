@@ -148,7 +148,7 @@ class SnapshotTests(unittest.TestCase):
             }), encoding="utf-8")
             report = compare_manifests(first, second)
             self.assertEqual(report["counts"], {
-                "SAME": 1, "CHANGED": 1, "ONLY_FIRST": 1, "ONLY_SECOND": 1,
+                "SAME": 1, "CHANGED": 1, "MOVED": 0, "ONLY_FIRST": 1, "ONLY_SECOND": 1,
             })
             self.assertFalse(report["ok"])
 
