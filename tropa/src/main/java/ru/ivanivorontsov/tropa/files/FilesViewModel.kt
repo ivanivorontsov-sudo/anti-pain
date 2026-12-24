@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import ru.ivanivorontsov.tropa.player.LibraryChanges
 import ru.ivanivorontsov.tropa.player.PlayerRuntime
 import ru.ivanivorontsov.tropa.ui.Kind
 import ru.ivanivorontsov.tropa.ui.UiBus
@@ -171,6 +172,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.withContext(Dispatchers.IO) { transferFiles(pending, folder.current) }
                 transfer.value = null
                 refresh()
+                LibraryChanges.bump()
                 UiBus.messages.tryEmit("Готово")
             } catch (error: Exception) {
                 UiBus.messages.tryEmit(error.message ?: "Не получилось")
@@ -187,6 +189,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.withContext(Dispatchers.IO) { files.forEach { deleteTree(it) } }
                 selection.value = emptySet()
                 refresh()
+                LibraryChanges.bump()
             } catch (error: Exception) {
                 UiBus.messages.tryEmit(error.message ?: "Не удалось удалить")
             } finally {
@@ -212,6 +215,7 @@ class FilesViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             selection.value = emptySet()
             refresh()
+            LibraryChanges.bump()
         }
     }
 

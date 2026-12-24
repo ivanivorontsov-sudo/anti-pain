@@ -94,6 +94,29 @@ object PlayerLibrary {
         return moves
     }
 
+    /**
+     * New files of the player folder that belong in the queue: in [folderMedia]
+     * (already sorted), not yet in [queue], and not removed by the user with
+     * «Убрать» ([dismissed]). Returned in the sorted order of [folderMedia].
+     */
+    fun newFiles(queue: List<String>, folderMedia: List<String>, dismissed: Set<String>): List<String> {
+        val known = queue.toHashSet()
+        return folderMedia.filter { it !in known && it !in dismissed }.distinct()
+    }
+
+    /**
+     * Folder queue items whose file is gone (deleted, moved or renamed away) and
+     * that are not playing now. Items from other folders («В очередь») and the
+     * current track are kept, so playback never stops because of a refresh.
+     */
+    fun goneFiles(queue: List<String>, folder: String, folderMedia: List<String>, current: String?): List<String> {
+        val present = folderMedia.toHashSet()
+        val prefix = folder.trimEnd('/') + "/"
+        return queue.filter { id ->
+            id != current && id !in present && id.startsWith(prefix) && !id.substring(prefix.length).contains('/')
+        }.distinct()
+    }
+
     /** Applies [moves] to a list the same way ExoPlayer does; used by tests and as a check. */
     fun <T> applyMoves(list: List<T>, moves: List<Pair<Int, Int>>): List<T> {
         val work = list.toMutableList()

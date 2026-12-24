@@ -58,6 +58,11 @@ fun Root() {
     LaunchedEffect(Unit) { UiBus.openPlayer.collect { tab = Tab.Player } }
     LaunchedEffect(Unit) { UiBus.messages.collect { snackbar.showSnackbar(it) } }
     LaunchedEffect(tab) { if (tab != Tab.Player) fullscreen = false }
+    // Opening the player tab re-reads the player folder, so files added meanwhile
+    // are in the queue when the user gets there.
+    LaunchedEffect(shown) {
+        if (shown == Tab.Player) ru.ivanivorontsov.tropa.player.FolderWatcher.recheck()
+    }
     BackHandler(enabled = tab == Tab.Files && (selection.isNotEmpty() || browse is Browse.Folder)) {
         files.back()
     }

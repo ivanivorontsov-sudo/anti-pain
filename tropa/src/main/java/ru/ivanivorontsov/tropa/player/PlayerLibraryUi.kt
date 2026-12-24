@@ -77,9 +77,15 @@ internal fun FolderPickerDialog(onDismiss: () -> Unit) {
     val colors = LocalTropaColors.current
     val context = LocalContext.current
     var current by remember { mutableStateOf(File(PlayerRuntime.startFolder())) }
+    var loadedFor by remember { mutableStateOf<String?>(null) }
     val sort by PlayerRuntime.sort.collectAsState()
-    val view by produceState<FolderView?>(null, current, sort) {
-        value = null
+    val changes by LibraryChanges.revision.collectAsState()
+    val view by produceState<FolderView?>(null, current, sort, changes) {
+        // Keep the previous list while re-reading the same folder, so a refresh
+        // does not blink "Читаю…" or drop the scroll position.
+        val key = current.absolutePath + "|" + sort.encode()
+        if (loadedFor != key) value = null
+        loadedFor = key
         value = withContext(Dispatchers.IO) {
             val children = try {
                 current.listFiles()

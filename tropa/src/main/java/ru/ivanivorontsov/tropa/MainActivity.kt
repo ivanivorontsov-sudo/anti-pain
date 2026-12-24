@@ -54,6 +54,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Watches the player folder while Тропа is on screen, so new media files show
+    // up in the player right away, also when another app added them.
+    private val folderWatcher by lazy { ru.ivanivorontsov.tropa.player.FolderWatcher(this) }
+
+    override fun onResume() {
+        super.onResume()
+        folderWatcher.start()
+    }
+
+    override fun onPause() {
+        folderWatcher.stop()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        folderWatcher.stop()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

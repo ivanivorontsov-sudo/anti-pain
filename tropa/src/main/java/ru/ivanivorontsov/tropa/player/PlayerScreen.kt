@@ -430,8 +430,7 @@ private fun Queue(face: PlayerFace) {
                 overflow = TextOverflow.Ellipsis,
             )
             androidx.compose.material3.TextButton(onClick = {
-                PlayerRuntime.player.value?.removeMediaItem(index)
-                PlayerRuntime.publish()
+                PlayerRuntime.removeFromQueue(index)
             }) {
                 Text("Убрать", color = colors.muted)
             }

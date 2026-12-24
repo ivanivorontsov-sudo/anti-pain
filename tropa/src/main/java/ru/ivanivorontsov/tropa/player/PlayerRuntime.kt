@@ -83,6 +83,9 @@ object PlayerRuntime {
     /** Queue order chosen in the player; remembered between launches. */
     val sort: StateFlow<QueueSort> = _sort
     private var resortJob: Job? = null
+    private var librarySyncJob: Job? = null
+    /** Paths the user removed from the queue with «Убрать»; a refresh does not bring them back. */
+    private val dismissed = mutableSetOf<String>()
 
     val presets = listOf(
         EqPreset("flat", "Ровно", listOf(0f, 0f, 0f, 0f, 0f)),
@@ -136,12 +139,15 @@ object PlayerRuntime {
     }
 
     fun rememberFolder(dir: File) {
+        if (_folder.value != dir.absolutePath) dismissed.clear()
         _folder.value = dir.absolutePath
         prefs()?.edit()?.putString(PlayerLibrary.PREF_FOLDER, dir.absolutePath)?.apply()
     }
 
     /** Changes the order, remembers it and rebuilds the queue without stopping the current track. */
     fun setSort(sort: QueueSort) {
+        // Finish a pending folder refresh first, so its ordering does not undo this one.
+        librarySyncJob?.cancel()
         _sort.value = sort
         prefs()?.edit()?.putString(PlayerLibrary.PREF_SORT, sort.encode())?.apply()
         resort()
@@ -151,6 +157,91 @@ object PlayerRuntime {
     fun playFolder(context: Context, dir: File, files: List<File>) {
         rememberFolder(dir)
         play(context, files, 0)
+    }
+
+    // --- new files of the player folder ---
+
+    /**
+     * Re-reads the player folder straight from the file system (no waiting for the
+     * slow MediaStore index) and puts new audio/video files into the queue at their
+     * place in the saved order. Existing items are only added, removed or moved,
+     * never replaced, so the current track, its position and play/pause state stay.
+     * Safe to call often: it does nothing when the folder did not change.
+     */
+    fun syncLibrary() {
+        librarySyncJob?.cancel()
+        librarySyncJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate).launch {
+            val folder = _folder.value?.let { File(it) }?.takeIf { it.isDirectory }
+            // The player screen starts the service itself; until it is ready there
+            // is no queue to update, and the next check will do it.
+            val current = _player.value ?: return@launch
+            if (folder == null) return@launch
+            fun ids() = buildList { for (i in 0 until current.mediaItemCount) add(current.getMediaItemAt(i).mediaId) }
+            val queue = ids()
+            val playingId = current.currentMediaItem?.mediaId
+            // Read the folder and compute the saved order off the main thread.
+            val (media, target) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val media = mediaIn(folder).map { it.absolutePath }
+                val present = media.toHashSet()
+                val prefix = folder.absolutePath.trimEnd('/') + "/"
+                val kept = queue.filter { id ->
+                    id in present || !(id.startsWith(prefix) && !id.substring(prefix.length).contains('/')) ||
+                        id == playingId
+                }
+                val fresh = PlayerLibrary.newFiles(queue, media, dismissed)
+                media to sortFiles((kept + fresh).distinct().map { File(it) }).map { it.absolutePath }
+            }
+            if (_player.value !== current || ids() != queue) return@launch
+            applyLibrary(current, folder, media, target)
+        }
+    }
+
+    private fun applyLibrary(current: ExoPlayer, folder: File, media: List<String>, target: List<String>) {
+        fun ids() = buildList { for (i in 0 until current.mediaItemCount) add(current.getMediaItemAt(i).mediaId) }
+        var changed = false
+        if (current.mediaItemCount == 0 && dismissed.isEmpty()) {
+            // Nothing in the queue yet: show the folder, paused, like a fresh start.
+            val files = media.filter { it !in dismissed }
+            if (files.isEmpty()) return
+            current.setMediaItems(files.map { mediaItem(File(it)) }, 0, 0L)
+            current.prepare()
+            current.playWhenReady = false
+            changed = true
+        } else {
+            val queue = ids()
+            val currentId = current.currentMediaItem?.mediaId
+            // Gone files first (from the end, so the indexes stay valid).
+            val gone = PlayerLibrary.goneFiles(queue, folder.absolutePath, media, currentId).toHashSet()
+            if (gone.isNotEmpty()) {
+                for (i in queue.indices.reversed()) if (queue[i] in gone) current.removeMediaItem(i)
+                changed = true
+            }
+            val fresh = PlayerLibrary.newFiles(ids(), media, dismissed)
+            fresh.forEach { current.addMediaItem(mediaItem(File(it))) }
+            if (fresh.isNotEmpty()) changed = true
+            if (changed) {
+                // Put everything in the saved order by moving items; moving never
+                // interrupts the playing item.
+                val now = ids()
+                // Reorder only when the queue holds exactly the planned items.
+                if (now.size == target.size && now.toHashSet() == target.toHashSet()) {
+                    PlayerLibrary.planMoves(now, target).forEach { (from, to) -> current.moveMediaItem(from, to) }
+                }(now, target).forEach { (from, to) -> current.moveMediaItem(from, to) }
+            }
+        }
+        if (!changed) return
+        appContext?.let { persist(it, current) }
+        publish()
+    }
+
+    /** «Убрать» in the queue: removes the item and remembers that the user did it. */
+    fun removeFromQueue(index: Int) {
+        val current = _player.value ?: return
+        if (index < 0 || index >= current.mediaItemCount) return
+        dismissed += current.getMediaItemAt(index).mediaId
+        current.removeMediaItem(index)
+        appContext?.let { persist(it, current) }
+        publish()
     }
 
     fun resort() {
@@ -458,6 +549,8 @@ object PlayerRuntime {
     }
 
     private fun apply(player: ExoPlayer, request: PlayRequest) {
+        // A new queue: tracks removed from the previous one may be listed again.
+        dismissed.clear()
         failedInRow = 0
         setVideoEnabled(true)
         val items = request.files.map { mediaItem(it) }
