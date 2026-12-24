@@ -226,7 +226,7 @@ object PlayerRuntime {
                 // Reorder only when the queue holds exactly the planned items.
                 if (now.size == target.size && now.toHashSet() == target.toHashSet()) {
                     PlayerLibrary.planMoves(now, target).forEach { (from, to) -> current.moveMediaItem(from, to) }
-                }(now, target).forEach { (from, to) -> current.moveMediaItem(from, to) }
+                }
             }
         }
         if (!changed) return
