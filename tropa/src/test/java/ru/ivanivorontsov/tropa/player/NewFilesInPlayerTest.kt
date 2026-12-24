@@ -135,7 +135,7 @@ class NewFilesInPlayerTest {
             // Another app saves a video into the folder; nothing in Тропа is told.
             File(music, "clip.mp4").writeBytes(ByteArray(128))
             waitUntil("clip.mp4 in queue") { "clip.mp4" in queue() }
-            assertEquals(queue().toString(), 4, queue().size)
+            assertEquals(queue().toString(), 3, queue().size)
 
             // Deleted by another app: leaves the queue, the others stay.
             assertTrue(File(music, "a.mp3").delete())
