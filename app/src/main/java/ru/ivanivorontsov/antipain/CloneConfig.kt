@@ -174,3 +174,4 @@ fun isValidPackageName(name: String): Boolean {
             !segment.first().isDigit()
     }
 }
+
