@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
@@ -231,7 +231,47 @@ def write_csv_report(report: dict[str, Any], output: Path) -> Path:
     return out
 
 
-def main(argv: list[str] | None = None) -> int:
+def write_compare_csv_report(report: dict[str, Any], output: Path) -> Path:
+    """Export a snapshot comparison as an atomic, spreadsheet-safe CSV file."""
+    out = output.expanduser().resolve()
+    protected = {
+        Path(report["first_manifest"]).expanduser().resolve(),
+        Path(report["second_manifest"]).expanduser().resolve(),
+    }
+    if out in protected:
+        raise ValueError("CSV report must not overwrite either input manifest")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp", dir=out.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow((
+                "path", "status", "first_path", "second_path",
+                "first_size", "first_sha256", "second_size", "second_sha256",
+            ))
+            for row in report["files"]:
+                first = row.get("first") or {}
+                second = row.get("second") or {}
+                first_path = row.get("first_path", row["path"])
+                second_path = row.get("second_path", row["path"])
+                writer.writerow(tuple(_csv_safe(value) for value in (
+                    row["path"], row["status"], first_path, second_path,
+                    first.get("size"), first.get("sha256"),
+                    second.get("size"), second.get("sha256"),
+                )))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, out)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+    return out
+
+
+def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description="Offline SHA-256 folder snapshots and verification")
     parser.add_argument("--version", action="version", version=f"Folder Audit {APP_VERSION}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -247,6 +287,7 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("first", type=Path, help="First JSON snapshot")
     compare.add_argument("second", type=Path, help="Second JSON snapshot")
     compare.add_argument("--json", action="store_true", help="Print machine-readable report")
+    compare.add_argument("--csv", type=Path, metavar="FILE", help="Export the comparison as a spreadsheet-safe CSV report")
     args = parser.parse_args(argv)
     try:
         if args.command == "snapshot":
@@ -255,6 +296,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "compare":
             report = compare_manifests(args.first, args.second)
+            if args.csv:
+                write_compare_csv_report(report, args.csv)
+                print(f"CSV report saved: {args.csv}")
             if args.json:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
             else:

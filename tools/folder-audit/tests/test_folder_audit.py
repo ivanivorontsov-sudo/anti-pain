@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from folder_audit import compare_manifests, verify, write_csv_report, write_snapshot
+from folder_audit import compare_manifests, verify, write_compare_csv_report, write_csv_report, write_snapshot
 
 
 class SnapshotTests(unittest.TestCase):
@@ -205,6 +205,52 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(report["counts"]["ONLY_SECOND"], 1)
 
 
+    def test_compare_csv_export_contains_statuses_and_escapes_formulas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first.json"
+            second = base / "second.json"
+            same = {"size": 1, "sha256": "a" * 64}
+            old_move = {"size": 2, "sha256": "b" * 64}
+            first.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {
+                    "same.txt": same,
+                    "changed.txt": {"size": 2, "sha256": "c" * 64},
+                    "old/moved.txt": old_move,
+                    "=1+1.txt": {"size": 3, "sha256": "d" * 64},
+                },
+            }), encoding="utf-8")
+            second.write_text(json.dumps({
+                "format": "folder-audit-manifest", "version": 1,
+                "files": {
+                    "same.txt": same,
+                    "changed.txt": {"size": 2, "sha256": "e" * 64},
+                    "new/moved.txt": old_move,
+                    "added.txt": {"size": 4, "sha256": "f" * 64},
+                },
+            }), encoding="utf-8")
+            report = compare_manifests(first, second)
+            output = base / "comparison.csv"
+            self.assertEqual(write_compare_csv_report(report, output), output.resolve())
+            rows = output.read_text(encoding="utf-8-sig")
+            self.assertIn("path,status,first_path,second_path,first_size,first_sha256,second_size,second_sha256", rows)
+            for status in ("SAME", "CHANGED", "MOVED", "ONLY_FIRST", "ONLY_SECOND"):
+                self.assertIn(status, rows)
+            self.assertIn("'=1+1.txt", rows)
+            self.assertIn("old/moved.txt,new/moved.txt", rows)
+
+    def test_compare_csv_export_refuses_to_overwrite_input_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "first.json"
+            second = base / "second.json"
+            payload = {"format": "folder-audit-manifest", "version": 1, "files": {}}
+            first.write_text(json.dumps(payload), encoding="utf-8")
+            second.write_text(json.dumps(payload), encoding="utf-8")
+            report = compare_manifests(first, second)
+            with self.assertRaises(ValueError):
+                write_compare_csv_report(report, first)
 
 
 if __name__ == "__main__":
