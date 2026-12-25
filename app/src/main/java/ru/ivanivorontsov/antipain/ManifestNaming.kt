@@ -281,3 +281,4 @@ internal object ManifestNaming {
             fileName.startsWith("SIG-", ignoreCase = true)
     }
 }
+
