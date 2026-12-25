@@ -419,3 +419,4 @@ internal object DexPatcher {
     private fun isPureAscii(text: String): Boolean =
         text.all { it.code in 0x20..0x7E }
 }
+
