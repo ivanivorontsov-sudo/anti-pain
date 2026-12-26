@@ -1,14 +1,54 @@
 import json
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from folder_audit import compare_manifests, verify, write_compare_csv_report, write_csv_report, write_snapshot
+from folder_audit import compare_manifests, digest, verify, write_compare_csv_report, write_csv_report, write_snapshot
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_digest_rejects_file_modified_during_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "changing.bin"
+            target.write_bytes(b"a" * 4096)
+            original_open = Path.open
+
+            class MutatingReader:
+                def __init__(self, stream):
+                    self.stream = stream
+                    self.mutated = False
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    self.stream.close()
+
+                def fileno(self):
+                    return self.stream.fileno()
+
+                def read(self, size):
+                    chunk = self.stream.read(size)
+                    if not self.mutated:
+                        with original_open(target, "r+b") as writer:
+                            writer.write(b"b" * 4096)
+                            writer.flush()
+                        self.mutated = True
+                    return chunk
+
+            def patched_open(path, *args, **kwargs):
+                stream = original_open(path, *args, **kwargs)
+                if path == target and args and args[0] == "rb":
+                    return MutatingReader(stream)
+                return stream
+
+            with patch.object(Path, "open", patched_open):
+                with self.assertRaisesRegex(OSError, "changed while being read"):
+                    digest(target)
+
     def test_roundtrip_and_detect_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
