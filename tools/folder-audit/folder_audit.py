@@ -12,18 +12,41 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _stat_signature(info: os.stat_result) -> tuple[int, int, int, int, int]:
+    """Fields used to detect a file changing or being replaced during a read."""
+    return (
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        info.st_dev,
+        info.st_ino,
+    )
+
+
 def digest(path: Path) -> str:
+    """Hash one stable file handle and reject changes or path replacement mid-read."""
     h = hashlib.sha256()
     with path.open("rb") as stream:
+        before_fd = os.fstat(stream.fileno())
+        before_path = path.stat()
+        if _stat_signature(before_fd) != _stat_signature(before_path):
+            raise OSError(f"File changed before it could be read: {path}")
         for chunk in iter(lambda: stream.read(CHUNK), b""):
             h.update(chunk)
+        after_fd = os.fstat(stream.fileno())
+        after_path = path.stat()
+        if (
+            _stat_signature(before_fd) != _stat_signature(after_fd)
+            or _stat_signature(after_fd) != _stat_signature(after_path)
+        ):
+            raise OSError(f"File changed while being read: {path}")
     return h.hexdigest()
 
 
@@ -39,11 +62,8 @@ def inventory(root: Path) -> dict[str, dict[str, Any]]:
             path = base / name
             if path.is_symlink() or not path.is_file():
                 continue
-            before = path.stat()
             file_hash = digest(path)
             after = path.stat()
-            if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
-                raise OSError(f"File changed while being read: {path}")
             result[path.relative_to(root).as_posix()] = {"size": after.st_size, "sha256": file_hash}
     return dict(sorted(result.items()))
 
