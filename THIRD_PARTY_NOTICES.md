@@ -26,4 +26,28 @@ Bouncy Castle License. Используется для генерации сер
 MIT License. Используются для ограниченного доступа к системным командам Android через Shizuku User Service; root не требуется.
 Проект: https://github.com/RikkaApps/Shizuku-API
 
+## Тропа
+
+Приложение Тропа собрано на открытых библиотеках. Их код в репозиторий не копируется, зависимости подключаются Gradle.
+
+### AndroidX Media3 (ExoPlayer)
+
+Apache License 2.0. Воспроизведение музыки и видео, очередь и системное уведомление плеера.
+Проект: https://github.com/androidx/media
+
+### AndroidX, Material 3, Activity, Lifecycle
+
+Apache License 2.0. Интерфейс, корутины жизненного цикла и доступ к файлам через Storage Access Framework.
+Проект: https://developer.android.com/jetpack
+
+### Coil
+
+Apache License 2.0. Превью изображений и обложек.
+Проект: https://github.com/coil-kt/coil
+
+### Android apksig
+
+Apache License 2.0. Проверка подписи APK после копирования: перепакованный архив этой проверкой не проходит.
+Проект: https://android.googlesource.com/platform/tools/apksig/
+
 Корневой код репозитория Anti-Pain распространяется по GNU AGPL-3.0 (см. `LICENSE`). Каждый сторонний компонент сохраняет собственную лицензию.

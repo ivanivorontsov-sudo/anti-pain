@@ -1,0 +1,91 @@
+name: Tropa release
+
+on:
+  push:
+    tags:
+      - "tropa-*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test and sign Tropa
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK 36
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Make wrapper executable
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew :tropa:testDebugUnitTest --no-daemon
+
+      - name: Run Android lint
+        run: ./gradlew :tropa:lintDebug --no-daemon
+
+      - name: Build signed release APK
+        run: ./gradlew :tropa:assembleRelease --no-daemon
+
+      - name: Checksums
+        run: sha256sum tropa/build/outputs/apk/release/*.apk > tropa/build/outputs/apk/release/SHA256SUMS
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: tropa-release-apk
+          path: |
+            tropa/build/outputs/apk/release/*.apk
+            tropa/build/outputs/apk/release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/tropa-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: tropa-release-apk
+          path: dist
+
+      - name: Publish release and attach APK
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Тропа ${{ github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: false
+          body: |
+            Тропа — проводник, сохранение APK и плеер.
+
+            Сборщик читает папку или архив со split-APK и раскладывает части по пакету, версии и подписи. Чужие сплиты не смешиваются. Галочки выбирают, какие части ставить. Подпись самих частей не меняется.
+
+            Цельное приложение копируется одним APK. Приложение из частей сохраняется отдельными APK с исходной подписью. Установка из Тропы ставит выбранные части вместе.
+
+            Файл Тропы подписан её релизным ключом. Сборки 1.1.1 и старше подписаны другим ключом: их нужно удалить один раз. Следующие версии ставятся поверх этой.
+
+            Установка: скачайте APK из вложений и разрешите установку из этого источника. Сумма SHA-256 лежит в `SHA256SUMS`.
