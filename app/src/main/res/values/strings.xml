@@ -162,7 +162,7 @@
     <string name="settings_auto_sign_desc">Подписывать каждый созданный APK автоматически</string>
     <string name="settings_group_info">Информация</string>
     <string name="settings_about">О приложении</string>
-    <string name="settings_about_desc">v1.8.9 • виртуальные пространства и APK-копии</string>
+    <string name="settings_about_desc">v1.8.10 • виртуальные пространства и APK-копии</string>
     <string name="settings_dark_only">Clone Studio использует тёмную тему.</string>
     <string name="settings_sign_required">Для установки APK должен быть подписан.</string>
     <string name="settings_storage_body">Копии хранятся в приватном хранилище приложения:
@@ -217,7 +217,7 @@
 
     <!-- Tentang -->
     <string name="title_about">О приложении</string>
-    <string name="version_label">v1.8.9</string>
+    <string name="version_label">v1.8.10</string>
     <string name="version_label_format">v%1$s</string>
     <string name="about_link_unavailable">Нет приложения для открытия этой ссылки.</string>
     <string name="about_description">Бесплатный инструмент с открытым исходным кодом
@@ -320,4 +320,30 @@
     <string name="container_microg_done">microG %1$s установлен. Открой microG Settings и проверь Self-Check.</string>
     <string name="container_microg_failed">Не удалось установить microG: %1$s</string>
     <string name="oauth_redirect_missing">Ни одно приложение в контейнере не принимает эту ссылку входа.</string>
+
+    <string name="settings_group_notifications">Уведомления и работа в фоне</string>
+    <string name="settings_guest_notifications">Уведомления приложений из виртуального пространства</string>
+    <string name="settings_guest_notifications_desc">Показывать в шторке Android уведомления приложений, запущенных внутри Clone Studio. Нажатие на уведомление открывает это приложение в его пространстве.</string>
+    <string name="settings_notification_permission">Разрешение на уведомления</string>
+    <string name="settings_notification_permission_desc">Проверить, разрешены ли уведомления Clone Studio, и открыть их настройки.</string>
+    <string name="settings_notification_permission_granted">Уведомления Clone Studio разрешены.</string>
+    <string name="settings_notification_permission_denied">Уведомления Clone Studio запрещены, поэтому уведомления приложений из пространства не появятся. Включи их в настройках.</string>
+    <string name="settings_autostart">Автозапуск на realme / OPPO</string>
+    <string name="settings_autostart_desc">Открыть список автозапуска, чтобы разрешить Clone Studio запускаться в фоне (нужно для push-уведомлений).</string>
+    <string name="settings_battery">Оптимизация батареи</string>
+    <string name="settings_battery_desc">Открыть настройки батареи приложения: отключи оптимизацию и разреши фоновую активность.</string>
+    <string name="settings_background_guide">Как не дать системе закрывать Clone Studio</string>
+    <string name="settings_background_guide_desc">Памятка по настройкам realme UI, ColorOS и Android для уведомлений.</string>
+    <string name="settings_background_guide_text">Уведомления приложений из виртуального пространства публикует сам Clone Studio, а push-сообщения принимает microG внутри пространства. Чтобы они приходили, когда Clone Studio свёрнут:
+
+1. Разреши уведомления Clone Studio.
+2. realme UI / ColorOS: Настройки → Приложения → Управление приложениями → Clone Studio → Расход батареи: включи «Разрешить автозапуск», «Разрешить работу в активном режиме» и «Разрешить работу в фоновом режиме».
+3. Настройки → Батарея → Дополнительные настройки / Энергосбережение → Управление расходом батареи приложений: для Clone Studio выбери «Не оптимизировать» или отключи оптимизацию.
+4. В списке недавних приложений закрепи Clone Studio (замок), чтобы система не выгружала его при очистке.
+5. Отключи «Быструю заморозку приложений» для Clone Studio, если она есть.
+6. В пространстве открой microG Settings → Cloud Messaging и включи получение push, затем проверь Self-Check.
+
+Push-уведомления приходят, только если приложение получает их через Google Play services / microG и microG зарегистрирован на устройстве в Google. Приложения со своей системой push без Google могут не получать сообщения в фоне.</string>
+    <string name="settings_open_failed">Не удалось открыть этот экран настроек. Открой настройки приложения вручную.</string>
+    <string name="container_microg_settings_failed">Не удалось открыть настройки microG в этом пространстве. Проверь, что microG установлен.</string>
 </resources>

@@ -76,8 +76,35 @@ class ContainerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        requestNotificationPermissionIfNeeded()
         refreshScreen()
     }
+
+    /**
+     * Guest notifications are posted by Clone Studio, so they need the host's
+     * notification permission on Android 13+.
+     */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
+        if (notificationPermissionAsked) return
+        val prefs = getSharedPreferences(BackgroundSettings.PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIFICATION_ASKED, false)) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        notificationPermissionAsked = true
+        prefs.edit().putBoolean(KEY_NOTIFICATION_ASKED, true).apply()
+        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private var notificationPermissionAsked = false
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted && !BackgroundSettings.notificationsEnabled(this)) {
+                toast(getString(R.string.settings_notification_permission_denied))
+            }
+        }
 
     private fun buildScreen() {
         val root = android.widget.FrameLayout(this).apply {
@@ -159,7 +186,7 @@ class ContainerActivity : AppCompatActivity() {
         }
         microGSettingsButton = actionButton(R.string.container_microg_settings).apply {
             visibility = View.GONE
-            setOnClickListener { MicroGInstaller.openSettings(activeProfile) }
+            setOnClickListener { openMicroGSettings() }
         }
         val microGRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -240,7 +267,7 @@ class ContainerActivity : AppCompatActivity() {
                     2 -> createSpace()
                     3 -> chooseApps()
                     4 -> installMicroG()
-                    5 -> MicroGInstaller.openSettings(activeProfile)
+                    5 -> openMicroGSettings()
                 }
                 true
             }
@@ -697,6 +724,7 @@ class ContainerActivity : AppCompatActivity() {
                     result.onSuccess { bundle ->
                         toast(getString(R.string.container_microg_done, bundle.version))
                         AppRepository.invalidate()
+                        lifecycleScope.launch(Dispatchers.IO) { MicroGInstaller.startPushService(targetProfile) }
                         refreshScreen()
                     }.onFailure {
                         showError(getString(R.string.container_microg_failed, it.message ?: it.javaClass.simpleName))
@@ -795,7 +823,15 @@ class ContainerActivity : AppCompatActivity() {
         }
     }
 
+    private fun openMicroGSettings() {
+        if (!MicroGInstaller.openSettings(activeProfile)) {
+            toast(getString(R.string.container_microg_settings_failed))
+        }
+    }
+
     private fun launchApp(packageName: String) {
+        val pushProfile = activeProfile
+        lifecycleScope.launch(Dispatchers.IO) { MicroGInstaller.startPushService(pushProfile) }
         runCatching {
             BlackBoxCore.get().launchApk(packageName, activeProfile)
         }.onSuccess { launched ->
@@ -922,6 +958,7 @@ class ContainerActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val KEY_NOTIFICATION_ASKED = "notification_permission_asked"
         const val ACTION_LAUNCH_CONTAINER_APP = "ru.ivanivorontsov.antipain.action.LAUNCH_VIRTUAL_APP"
         const val EXTRA_ADD_PACKAGE = "container_add_package"
         private const val MENU_PIN = 1

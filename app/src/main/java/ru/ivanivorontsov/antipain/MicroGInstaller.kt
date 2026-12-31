@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
 import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.fake.frameworks.BActivityManager
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -123,12 +124,50 @@ class MicroGInstaller(private val context: Context) {
             info?.requestedPermissions?.contains(MicroGRelease.FAKE_SIGNATURE_PERMISSION) == true
         }.getOrDefault(false)
 
-        fun openSettings(profile: Int) {
-            val intent = Intent(Intent.ACTION_MAIN)
-                .setComponent(ComponentName(MicroGRelease.GMS_PACKAGE, MicroGRelease.SETTINGS_ACTIVITY))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { BlackBoxCore.get().startActivity(intent, profile) }
-                .onFailure { BlackBoxCore.get().launchApk(MicroGRelease.GMS_PACKAGE, profile) }
+        /**
+         * Opens microG Settings inside the virtual space. Returns false if no
+         * settings screen could be resolved, so the UI can tell the user.
+         */
+        fun openSettings(profile: Int): Boolean {
+            val core = BlackBoxCore.get()
+            val pm = BlackBoxCore.getBPackageManager()
+            val candidates = listOf(
+                Intent(Intent.ACTION_MAIN)
+                    .setComponent(ComponentName(MicroGRelease.GMS_PACKAGE, MicroGRelease.SETTINGS_ACTIVITY)),
+                Intent(Intent.ACTION_MAIN)
+                    .setComponent(ComponentName(MicroGRelease.GMS_PACKAGE, MicroGRelease.SETTINGS_ALIAS)),
+                Intent("org.microg.gms.settings.GCM_SETTINGS").setPackage(MicroGRelease.GMS_PACKAGE),
+                Intent(Intent.ACTION_APPLICATION_PREFERENCES).setPackage(MicroGRelease.GMS_PACKAGE),
+            )
+            for (candidate in candidates) {
+                val intent = Intent(candidate).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val resolved = runCatching { pm.resolveActivity(intent, 0, null, profile) }.getOrNull()
+                if (resolved?.activityInfo == null) continue
+                val started = runCatching {
+                    core.startActivity(intent, profile)
+                    true
+                }.getOrDefault(false)
+                if (started) return true
+            }
+            val launch = runCatching { pm.getLaunchIntentForPackage(MicroGRelease.GMS_PACKAGE, profile) }.getOrNull()
+            if (launch != null) {
+                return runCatching {
+                    core.startActivity(launch, profile)
+                    true
+                }.getOrDefault(false)
+            }
+            return false
+        }
+
+        /** Starts microG push connection (McsService) so guest apps can receive FCM messages. */
+        fun startPushService(profile: Int) {
+            if (!isInstalled(profile)) return
+            runCatching {
+                val intent = Intent().setComponent(
+                    ComponentName(MicroGRelease.GMS_PACKAGE, "org.microg.gms.gcm.McsService"),
+                )
+                BActivityManager.get().startService(intent, null, false, profile)
+            }
         }
     }
 }

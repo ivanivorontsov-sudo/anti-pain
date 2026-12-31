@@ -2,6 +2,7 @@ package ru.ivanivorontsov.antipain
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,6 +87,8 @@ class SettingsActivity : AppCompatActivity() {
         seedSwitch(binding.compatSwitch, prefs.getBoolean(KEY_COMPAT, true))
         seedSwitch(binding.autoSignSwitch, prefs.getBoolean(KEY_AUTO_SIGN, true))
 
+        bindNotificationSettings()
+
         binding.darkModeSwitch.setOnCheckedChangeListener { _, checked ->
             if (seedingSwitches) return@setOnCheckedChangeListener
             prefs.edit().putBoolean(KEY_DARK_MODE, checked).apply()
@@ -120,6 +123,71 @@ class SettingsActivity : AppCompatActivity() {
      * Sets a switch without firing its listener. The listener is installed
      * after seeding, but the revert paths reuse this helper at runtime.
      */
+    private fun bindNotificationSettings() {
+        val notificationPrefs = getSharedPreferences(BackgroundSettings.PREFS, MODE_PRIVATE)
+        seedSwitch(
+            binding.guestNotificationsSwitch,
+            notificationPrefs.getBoolean(BackgroundSettings.PREF_GUEST_NOTIFICATIONS, true),
+        )
+        binding.guestNotificationsSwitch.setOnCheckedChangeListener { _, checked ->
+            if (seedingSwitches) return@setOnCheckedChangeListener
+            notificationPrefs.edit().putBoolean(BackgroundSettings.PREF_GUEST_NOTIFICATIONS, checked).apply()
+        }
+        binding.notificationPermissionRow.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                notificationPermissionRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                openNotificationSettings()
+            }
+        }
+        binding.autostartRow.setOnClickListener {
+            if (!BackgroundSettings.openFirst(this, BackgroundSettings.autostartIntents())) {
+                if (!BackgroundSettings.openFirst(this, listOf(BackgroundSettings.appDetailsIntent(this)))) {
+                    toast(getString(R.string.settings_open_failed))
+                }
+            }
+        }
+        binding.batteryOptimizationRow.setOnClickListener {
+            if (!BackgroundSettings.openFirst(this, BackgroundSettings.batteryIntents(this))) {
+                toast(getString(R.string.settings_open_failed))
+            }
+        }
+        binding.backgroundGuideRow.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.settings_background_guide)
+                .setMessage(R.string.settings_background_guide_text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+
+    private val notificationPermissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            toast(
+                getString(
+                    if (granted || BackgroundSettings.notificationsEnabled(this)) {
+                        R.string.settings_notification_permission_granted
+                    } else {
+                        R.string.settings_notification_permission_denied
+                    },
+                ),
+            )
+            if (!granted) openNotificationSettings()
+        }
+
+    private fun openNotificationSettings() {
+        if (!BackgroundSettings.openFirst(
+                this,
+                listOf(BackgroundSettings.notificationSettingsIntent(this), BackgroundSettings.appDetailsIntent(this)),
+            )
+        ) {
+            toast(getString(R.string.settings_open_failed))
+        }
+    }
+
     private fun seedSwitch(switch: android.widget.CompoundButton, checked: Boolean) {
         seedingSwitches = true
         switch.isChecked = checked

@@ -13,6 +13,7 @@ object MicroGRelease {
     const val COMPANION_PACKAGE = "com.android.vending"
     const val FAKE_SIGNATURE_PERMISSION = "android.permission.FAKE_PACKAGE_SIGNATURE"
     const val SETTINGS_ACTIVITY = "org.microg.gms.ui.MainSettingsActivity"
+    const val SETTINGS_ALIAS = "org.microg.gms.ui.SettingsActivity"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/microg/GmsCore/releases/latest"
 
     private val servicesPattern = Regex("^com\\.google\\.android\\.gms-(\\d+)\\.apk$")
