@@ -19,6 +19,7 @@ class FolderAuditApp:
         self.root.minsize(680, 420)
         self.results: queue.Queue[tuple[str, object]] = queue.Queue()
         self.last_report: dict[str, object] | None = None
+        self.require_files = tk.BooleanVar(value=False)
 
         outer = ttk.Frame(root, padding=16)
         outer.pack(fill="both", expand=True)
@@ -51,6 +52,7 @@ class FolderAuditApp:
         self.verify_button.pack(side="left", padx=(8, 0))
         self.export_button = ttk.Button(actions, text="Экспорт CSV…", command=self.export_csv, state="disabled")
         self.export_button.pack(side="left", padx=(8, 0))
+        ttk.Checkbutton(actions, text="Не создавать пустой снимок", variable=self.require_files).pack(side="left", padx=(8, 0))
         self.progress = ttk.Progressbar(actions, mode="indeterminate")
         self.progress.pack(side="left", fill="x", expand=True, padx=(14, 0))
 
@@ -102,11 +104,12 @@ class FolderAuditApp:
 
         folder = Path(self.folder.get().strip())
         manifest = Path(self.manifest.get().strip())
+        require_files = self.require_files.get()
 
         def worker() -> None:
             try:
                 if operation == "snapshot":
-                    data = write_snapshot(folder, manifest)
+                    data = write_snapshot(folder, manifest, require_files=require_files)
                     self.results.put(("snapshot", len(data["files"])))
                 else:
                     self.results.put(("verify", verify(folder, manifest)))

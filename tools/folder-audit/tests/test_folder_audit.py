@@ -49,6 +49,28 @@ class SnapshotTests(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "changed while being read"):
                     digest(target)
 
+    def test_require_files_refuses_empty_snapshot_without_overwriting_existing_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "empty"
+            folder.mkdir()
+            manifest = base / "snapshot.json"
+            original = b"previous trusted snapshot"
+            manifest.write_bytes(original)
+            with self.assertRaisesRegex(ValueError, "no regular files"):
+                write_snapshot(folder, manifest, require_files=True)
+            self.assertEqual(manifest.read_bytes(), original)
+
+    def test_empty_snapshot_remains_available_without_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "empty"
+            folder.mkdir()
+            manifest = base / "snapshot.json"
+            data = write_snapshot(folder, manifest)
+            self.assertEqual(data["files"], {})
+            self.assertTrue(manifest.is_file())
+
     def test_roundtrip_and_detect_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
