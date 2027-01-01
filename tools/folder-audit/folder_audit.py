@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.6.0"
 FORMAT = "folder-audit-manifest"
 VERSION = 1
 CHUNK = 1024 * 1024
@@ -98,12 +98,15 @@ def _validate_manifest(data: Any) -> dict[str, dict[str, Any]]:
     return validated
 
 
-def write_snapshot(folder: Path, output: Path) -> dict[str, Any]:
+def write_snapshot(folder: Path, output: Path, *, require_files: bool = False) -> dict[str, Any]:
     root = folder.resolve(strict=True)
     out = output.expanduser().resolve()
     if _is_within(out, root):
         raise ValueError("Manifest must be stored outside the folder being scanned")
-    data = {"format": FORMAT, "version": VERSION, "files": inventory(root)}
+    files = inventory(root)
+    if require_files and not files:
+        raise ValueError("Folder contains no regular files; refusing to create an empty snapshot")
+    data = {"format": FORMAT, "version": VERSION, "files": files}
     out.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=out.name + ".", suffix=".tmp", dir=out.parent)
     try:
@@ -298,6 +301,7 @@ def main(argv: list[str] | None = None):
     snap = sub.add_parser("snapshot", help="Create a JSON snapshot")
     snap.add_argument("folder", type=Path)
     snap.add_argument("manifest", type=Path)
+    snap.add_argument("--require-files", action="store_true", help="Refuse to create or replace a snapshot when the folder has no regular files")
     check = sub.add_parser("verify", help="Compare a folder with a snapshot")
     check.add_argument("folder", type=Path)
     check.add_argument("manifest", type=Path)
@@ -311,7 +315,7 @@ def main(argv: list[str] | None = None):
     args = parser.parse_args(argv)
     try:
         if args.command == "snapshot":
-            data = write_snapshot(args.folder, args.manifest)
+            data = write_snapshot(args.folder, args.manifest, require_files=args.require_files)
             print(f"Snapshot saved: {args.manifest} ({len(data['files'])} files)")
             return 0
         if args.command == "compare":
